@@ -20,7 +20,7 @@ import java.io.File
 object RecordArt {
     const val COVER = 192
     const val DISC = 168
-    const val FRAMES = 12
+    const val FRAMES = 16
 
     fun coverFile(ctx: Context) = File(ctx.filesDir, "cover.png")
 

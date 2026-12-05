@@ -40,7 +40,7 @@
                 android:layout_marginStart="34dp"
                 android:layout_marginTop="3dp"
                 android:autoStart="true"
-                android:flipInterval="90">
+                android:flipInterval="110">
 
                 <ImageView
                     android:layout_width="match_parent"
@@ -53,6 +53,7 @@
                 android:id="@+id/coverFlip"
                 android:layout_width="64dp"
                 android:layout_height="64dp"
+                android:animateFirstView="false"
                 android:contentDescription="Tap to see what's up next"
                 android:inAnimation="@anim/flip_in"
                 android:outAnimation="@anim/flip_out">
@@ -87,6 +88,7 @@
             android:layout_width="44dp"
             android:layout_height="44dp"
             android:background="@drawable/circle_glass_border"
+            android:animateFirstView="false"
             android:contentDescription="@string/save"
             android:inAnimation="@anim/heart_pop_in"
             android:outAnimation="@anim/heart_pop_out">

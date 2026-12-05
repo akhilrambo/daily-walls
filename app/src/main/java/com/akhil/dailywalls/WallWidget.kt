@@ -161,12 +161,18 @@ class WallWidget : AppWidgetProvider() {
             val mins = minutesLeft()
 
             // Sleeve: front (pulses gold in the last hour) and back ("Up next").
-            val front = RemoteViews(ctx.packageName, R.layout.widget_cover_front)
-            front.removeAllViews(R.id.frontFlip)
-            front.addView(R.id.frontFlip, frame(ctx, RecordArt.coverFront(src, mins, liked, false)))
-            if (mins < 60) front.addView(R.id.frontFlip, frame(ctx, RecordArt.coverFront(src, mins, liked, true)))
             v.removeAllViews(R.id.coverFlip)
-            v.addView(R.id.coverFlip, front)
+            if (mins < 60) {
+                // Last hour only: gentle gold pulse between two images.
+                val front = RemoteViews(ctx.packageName, R.layout.widget_cover_front)
+                front.removeAllViews(R.id.frontFlip)
+                front.addView(R.id.frontFlip, frame(ctx, RecordArt.coverFront(src, mins, liked, false)))
+                front.addView(R.id.frontFlip, frame(ctx, RecordArt.coverFront(src, mins, liked, true)))
+                v.addView(R.id.coverFlip, front)
+            } else {
+                // Rest of the day: a still cover, no animation.
+                v.addView(R.id.coverFlip, frame(ctx, RecordArt.coverFront(src, mins, liked, false)))
+            }
             v.addView(R.id.coverFlip, frame(ctx, RecordArt.coverBack(Engine.upNext(ctx) ?: "Surprise")))
             v.setDisplayedChild(R.id.coverFlip, if (sp.getBoolean("coverFlipped", false)) 1 else 0)
             v.setOnClickPendingIntent(R.id.coverFlip, broadcast(ctx, ACTION_FLIP, 13))
