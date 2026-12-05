@@ -20,6 +20,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
 import kotlin.math.max
@@ -43,10 +45,59 @@ object Engine {
 
     fun currentFile(ctx: Context) = File(ctx.filesDir, "current.img")
     fun thumbFile(ctx: Context) = File(ctx.filesDir, "thumb.png")
-    private fun nextFile(ctx: Context) = File(ctx.filesDir, "next.img")
-    private fun tmpFile(ctx: Context) = File(ctx.cacheDir, "download.img")
+    private val refillMutex = Mutex()
+    private const val POOL_SIZE = 3
 
-    /** Moves to the next theme and sets a new home-screen wallpaper. */
+    // ---- Ready-to-use pool: wallpapers already downloaded and checked, so Next is instant. ----
+    private fun poolDir(ctx: Context) = File(ctx.filesDir, "pool").apply { mkdirs() }
+
+    private data class PoolItem(val file: String, val themeIdx: Int, val meta: Meta)
+
+    @Synchronized
+    private fun readPool(ctx: Context): MutableList<PoolItem> {
+        val arr = JSONArray(Prefs.sp(ctx).getString("pool", "[]"))
+        val out = mutableListOf<PoolItem>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val f = File(poolDir(ctx), o.getString("file"))
+            if (!f.exists()) continue
+            out += PoolItem(
+                o.getString("file"), o.getInt("themeIdx"),
+                Meta(o.getString("theme"), o.optString("url"), o.optInt("w"), o.optInt("h"), o.optString("text"), o.optString("sig"))
+            )
+        }
+        return out
+    }
+
+    @Synchronized
+    private fun writePool(ctx: Context, items: List<PoolItem>) {
+        val arr = JSONArray()
+        items.forEach {
+            arr.put(JSONObject().put("file", it.file).put("themeIdx", it.themeIdx).put("theme", it.meta.theme)
+                .put("url", it.meta.url).put("w", it.meta.width).put("h", it.meta.height)
+                .put("text", it.meta.text).put("sig", it.meta.sig))
+        }
+        Prefs.sp(ctx).edit().putString("pool", arr.toString()).commit()
+        val keep = items.map { it.file }.toSet()
+        poolDir(ctx).listFiles()?.forEach { if (it.name !in keep && System.currentTimeMillis() - it.lastModified() > 600_000) it.delete() }
+    }
+
+    fun poolCount(ctx: Context): Int = readPool(ctx).size
+
+    /** Throw away ready wallpapers (e.g. after changing mood or themes) so new ones match. */
+    fun clearPool(ctx: Context) {
+        writePool(ctx, emptyList())
+        poolDir(ctx).listFiles()?.forEach { it.delete() }
+    }
+
+    /** Name of the theme that Next will show. */
+    fun upNext(ctx: Context): String? {
+        readPool(ctx).firstOrNull()?.let { return it.meta.theme }
+        val themes = Themes.load(ctx)
+        return themes.getOrNull(pickTheme(ctx, themes, Prefs.sp(ctx).getInt("themeIndex", -1)))?.name
+    }
+
+    /** Sets a new home-screen wallpaper. Instant when one is ready in the pool. */
     suspend fun change(ctx: Context): Boolean = mutex.withLock {
         withContext(Dispatchers.IO) {
             try { doChange(ctx.applicationContext) } catch (e: Exception) { Log.e(TAG, "change failed", e); false }
@@ -56,39 +107,35 @@ object Engine {
     private fun doChange(ctx: Context): Boolean {
         val sp = Prefs.sp(ctx)
         val themes = Themes.load(ctx)
+
+        // 1. Fast path: take the first ready wallpaper.
+        val pool = readPool(ctx)
+        while (pool.isNotEmpty()) {
+            val item = pool.removeAt(0)
+            writePool(ctx, pool)
+            val f = File(poolDir(ctx), item.file)
+            if (item.meta.sig.isNotEmpty() && Taste.looksDisliked(ctx, item.meta.sig)) { f.delete(); continue }
+            if (finish(ctx, f, item.meta, item.themeIdx.coerceIn(0, themes.size - 1))) { f.delete(); return true }
+            f.delete()
+        }
+
+        // 2. Nothing ready: fetch one live (slower).
         val idx = pickTheme(ctx, themes, sp.getInt("themeIndex", -1))
-
-        var file: File? = null
-        var meta: Meta? = null
-        var useIdx = idx
-        val next = nextFile(ctx)
-
-        // 1. Use the wallpaper saved ahead of time, if it's for this theme.
-        if (sp.getInt("nextIndex", -1) == idx && next.exists()) {
-            meta = readMeta(ctx, "next"); if (meta != null) file = next
+        val tmp = File.createTempFile("live", ".img", ctx.cacheDir)
+        try {
+            val meta = fetch(ctx, themes[idx], tmp) ?: return false
+            return finish(ctx, tmp, meta, idx)
+        } finally {
+            tmp.delete()
         }
-        // 2. Otherwise fetch a fresh one from Pinterest.
-        if (file == null) {
-            val tmp = tmpFile(ctx)
-            meta = fetch(ctx, themes[idx], tmp)
-            if (meta != null) file = tmp
-        }
-        // 3. Offline? Fall back to whatever was saved ahead.
-        if (file == null && next.exists()) {
-            meta = readMeta(ctx, "next")
-            if (meta != null) {
-                file = next
-                useIdx = sp.getInt("nextIndex", idx).coerceIn(0, themes.size - 1)
-            }
-        }
-        if (file == null || meta == null) return false
+    }
 
+    private fun finish(ctx: Context, file: File, meta: Meta, themeIdx: Int): Boolean {
         if (!apply(ctx, file)) return false
         file.copyTo(currentFile(ctx), overwrite = true)
-        if (file == next) next.delete()
-
+        val sp = Prefs.sp(ctx)
         sp.edit()
-            .putInt("themeIndex", useIdx)
+            .putInt("themeIndex", themeIdx)
             .putInt("day", sp.getInt("day", 0) + 1)
             .putString("lastDate", LocalDate.now().toString())
             .putString("curTheme", meta.theme)
@@ -97,42 +144,56 @@ object Engine {
             .putString("curText", meta.text)
             .putString("curSig", meta.sig)
             .putBoolean("curLiked", false)
-            .remove("nextIndex")
             .apply()
+        History.add(ctx, currentFile(ctx), meta.theme)
         WallWidget.refresh(ctx)
-
-        // Save the next one ahead of time so Next is instant and offline days still work.
-        try {
-            val ni = pickTheme(ctx, themes, useIdx)
-            val tmp = tmpFile(ctx)
-            val m = fetch(ctx, themes[ni], tmp)
-            if (m != null) {
-                tmp.copyTo(next, overwrite = true)
-                tmp.delete()
-                writeMeta(ctx, "next", m)
-                sp.edit().putInt("nextIndex", ni).apply()
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "prefetch failed", e)
-        }
         return true
     }
 
-    /** Next theme in order, but themes you keep skipping only come up now and then. */
-    private fun pickTheme(ctx: Context, themes: List<Theme>, from: Int): Int {
-        for (step in 1..themes.size) {
-            val i = (from + step).mod(themes.size)
-            val w = Taste.themeWeight(ctx, themes[i].name)
-            if (w > -3.0 || Random.nextDouble() < 0.2) return i
+    /** Tops the pool up to [POOL_SIZE] ready wallpapers, continuing the theme order. */
+    suspend fun refill(ctx: Context) = refillMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val app = ctx.applicationContext
+            val themes = Themes.load(app)
+            var guard = 0
+            while (readPool(app).size < POOL_SIZE && guard++ < POOL_SIZE + 2) {
+                val pool = readPool(app)
+                val from = pool.lastOrNull()?.themeIdx ?: Prefs.sp(app).getInt("themeIndex", -1)
+                val idx = pickTheme(app, themes, from)
+                val name = "p${System.currentTimeMillis()}.img"
+                val dest = File(poolDir(app), name)
+                val meta = try { fetch(app, themes[idx], dest) } catch (e: Exception) { null }
+                if (meta == null) { dest.delete(); continue }
+                writePool(app, readPool(app) + PoolItem(name, idx, meta))
+                WallWidget.refresh(app)
+            }
         }
-        return (from + 1).mod(themes.size)
+    }
+
+    /** Put an earlier wallpaper back. */
+    suspend fun reapply(ctx: Context, item: History.Item): Boolean = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            try {
+                val app = ctx.applicationContext
+                val f = History.full(app, item)
+                if (!f.exists() || !apply(app, f)) return@withContext false
+                f.copyTo(currentFile(app), overwrite = true)
+                Prefs.sp(app).edit()
+                    .putString("curTheme", item.theme)
+                    .putString("curText", "").putString("curSig", "")
+                    .putBoolean("curLiked", item.liked)
+                    .apply()
+                WallWidget.refresh(app)
+                true
+            } catch (e: Exception) { Log.e(TAG, "reapply failed", e); false }
+        }
     }
 
     private fun fetch(ctx: Context, theme: Theme, dest: File): Meta? {
         val sp = Prefs.sp(ctx)
         val used = sp.getStringSet("used", emptySet()) ?: emptySet()
         val mood = Taste.mood(ctx).words
-        val raw = File(ctx.cacheDir, "raw.download")
+        val raw = File.createTempFile("raw", ".download", ctx.cacheDir)
         val (screenW, _) = screenSize(ctx)
         for (attempt in 0 until 7) {
             val q = listOf(theme.query, mood, suffixes.random()).filter { it.isNotBlank() }.joinToString(" ")
@@ -229,21 +290,5 @@ object Engine {
         rect.inset(2f, 2f)
         c.drawRoundRect(rect, r, r, border)
         return out
-    }
-
-    private fun writeMeta(ctx: Context, key: String, m: Meta) {
-        Prefs.sp(ctx).edit()
-            .putString("${key}_theme", m.theme).putString("${key}_url", m.url)
-            .putInt("${key}_w", m.width).putInt("${key}_h", m.height)
-            .putString("${key}_text", m.text).putString("${key}_sig", m.sig).apply()
-    }
-
-    private fun readMeta(ctx: Context, key: String): Meta? {
-        val sp = Prefs.sp(ctx)
-        val t = sp.getString("${key}_theme", null) ?: return null
-        return Meta(
-            t, sp.getString("${key}_url", "") ?: "", sp.getInt("${key}_w", 0), sp.getInt("${key}_h", 0),
-            sp.getString("${key}_text", "") ?: "", sp.getString("${key}_sig", "") ?: ""
-        )
     }
 }

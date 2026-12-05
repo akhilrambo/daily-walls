@@ -30,10 +30,12 @@ class WallWidget : AppWidgetProvider() {
         super.onReceive(ctx, intent)
         when (intent.action) {
             ACTION_NEXT -> {
-                if (!Prefs.sp(ctx).getBoolean("curLiked", false)) Taste.react(ctx, like = false)
-                Prefs.sp(ctx).edit().putBoolean("busy", true).apply()
-                refresh(ctx)
-                Scheduler.runNow(ctx, "next")
+                if (Engine.poolCount(ctx) > 0) {
+                    val pending = goAsync()
+                    Thread {
+                        try { nextNow(ctx) } finally { pending.finish() }
+                    }.start()
+                } else nextWork(ctx)
             }
             ACTION_SAVE -> toggleLike(ctx)
         }
@@ -57,16 +59,7 @@ class WallWidget : AppWidgetProvider() {
 
         val pending = goAsync()
         Thread {
-            var msg: String
-            try {
-                Taste.react(ctx, like = true, undo = !nowLiked)
-                msg = if (nowLiked) {
-                    if (Gallery.save(ctx)) "Liked · saved to Gallery" else "Liked"
-                } else "Like removed"
-            } catch (e: Exception) {
-                Log.e("WallWidget", "like failed", e)
-                msg = "Couldn't save: ${e.message}"
-            }
+            val msg = likeWork(ctx, nowLiked)
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                 pending.finish()
@@ -75,6 +68,39 @@ class WallWidget : AppWidgetProvider() {
     }
 
     companion object {
+        /** Slow part of a like/unlike. Call off the main thread. Returns a message to show. */
+        fun likeWork(ctx: Context, nowLiked: Boolean): String = try {
+            Taste.react(ctx, like = true, undo = !nowLiked)
+            History.setLatestLiked(ctx, nowLiked)
+            if (nowLiked) { if (Gallery.save(ctx)) "Liked · saved to Gallery" else "Liked" } else "Like removed"
+        } catch (e: Exception) {
+            Log.e("WallWidget", "like failed", e)
+            "Couldn't save: ${e.message}"
+        }
+
+        /** Instant Next using a ready wallpaper. Call off the main thread. */
+        fun nextNow(ctx: Context) {
+            val sp = Prefs.sp(ctx)
+            if (!sp.getBoolean("curLiked", false)) Taste.react(ctx, like = false)
+            sp.edit().putBoolean("busy", true).apply()
+            refresh(ctx)
+            try {
+                kotlinx.coroutines.runBlocking { Engine.change(ctx) }
+            } finally {
+                sp.edit().putBoolean("busy", false).apply()
+                refresh(ctx)
+                Scheduler.refill(ctx)
+            }
+        }
+
+        /** Next button: counts as "don't like" unless you hearted it. */
+        fun nextWork(ctx: Context) {
+            if (!Prefs.sp(ctx).getBoolean("curLiked", false)) Taste.react(ctx, like = false)
+            Prefs.sp(ctx).edit().putBoolean("busy", true).apply()
+            refresh(ctx)
+            Scheduler.runNow(ctx, "next")
+        }
+
         const val ACTION_NEXT = "com.akhil.dailywalls.NEXT"
         const val ACTION_SAVE = "com.akhil.dailywalls.SAVE"
 

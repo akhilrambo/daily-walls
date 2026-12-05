@@ -1,181 +1,607 @@
 package com.akhil.dailywalls
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
-import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.InputType
-import android.view.Gravity
-import android.widget.Button
-import android.widget.EditText
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.work.WorkManager
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.Duration
+import java.time.LocalDateTime
 
 class MainActivity : ComponentActivity() {
-    private lateinit var status: TextView
-    private lateinit var preview: ImageView
-    private lateinit var batteryBtn: Button
-    private lateinit var tasteText: TextView
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(8) }
-    }
-
-    private fun label(t: String, size: Float = 14f, bold: Boolean = false, top: Int = 16) = TextView(this).apply {
-        text = t
-        textSize = size
-        if (bold) setTypeface(null, Typeface.BOLD)
-        setPadding(0, dp(top), 0, 0)
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         Scheduler.ensure(this)
         val sp = Prefs.sp(this)
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(56), dp(20), dp(48))
-        }
-        root.addView(label("Daily Walls", 26f, bold = true, top = 0))
-        status = label("", 14f, top = 6)
-        root.addView(status)
-
-        preview = ImageView(this).apply {
-            adjustViewBounds = true
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(380))
-                .apply { topMargin = dp(14) }
-        }
-        root.addView(preview)
-
-        root.addView(button("Skip to next (without disliking)") {
-            sp.edit().putBoolean("busy", true).apply()
-            WallWidget.refresh(this)
-            Scheduler.runNow(this, "next")
-            refresh()
-        })
-        root.addView(button("Save current wallpaper to Gallery") {
-            Toast.makeText(this, if (Gallery.save(this)) "Saved to Gallery" else "Nothing to save yet", Toast.LENGTH_SHORT).show()
-        })
-        batteryBtn = button("Allow running in background (needed for midnight change)") {
-            @Suppress("BatteryLife")
-            startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
-            )
-        }
-        root.addView(batteryBtn)
-
-        root.addView(label("Mood", 17f, bold = true, top = 24))
-        root.addView(label("Used for the next wallpapers. Change it any time.", 13f, top = 4))
-        val group = RadioGroup(this)
-        Taste.Mood.values().forEachIndexed { i, m ->
-            group.addView(RadioButton(this).apply {
-                id = 1000 + i
-                text = m.label
-                isChecked = Taste.mood(this@MainActivity) == m
-            })
-        }
-        group.setOnCheckedChangeListener { _, checkedId ->
-            Taste.Mood.values().getOrNull(checkedId - 1000)?.let { Taste.setMood(this, it) }
-        }
-        root.addView(group)
-
-        root.addView(label("What it has learned", 17f, bold = true, top = 24))
-        root.addView(label("Heart on the widget = like. Next = don't like it, so similar ones get skipped.", 13f, top = 4))
-        tasteText = label("", 14f, top = 8)
-        root.addView(tasteText)
-        root.addView(button("Forget everything it learned") {
-            Taste.reset(this)
-            refresh()
-            Toast.makeText(this, "Taste reset", Toast.LENGTH_SHORT).show()
-        })
-
-        root.addView(label("Safety", 17f, bold = true, top = 24))
-        root.addView(label(
-            "Downloads only from Pinterest's image servers over HTTPS. Each file is checked to be a real image, " +
-                "size-limited, then re-drawn into a fresh clean JPEG before use. Nothing downloaded is ever opened, " +
-                "run or installed.",
-            13f, top = 4
-        ))
-
-        root.addView(label("Add the widget", 17f, bold = true, top = 24))
-        root.addView(label(
-            "1. Long-press your Spotify widget → Create stack.\n" +
-                "2. Add \"Daily Walls\" (the pill) and \"Daily Walls · blank\".\n" +
-                "3. Swipe the stack: Spotify → wallpaper pill → blank (hidden).",
-            14f, top = 6
-        ))
-
-        root.addView(label("Themes", 17f, bold = true, top = 24))
-        root.addView(label("One per line:  Name | Pinterest search words. Order = daily rotation.", 13f, top = 4))
-        val themesEdit = EditText(this).apply {
-            setText(sp.getString("themes", Themes.DEFAULT))
-            textSize = 13f
-            minLines = 8
-            gravity = Gravity.TOP or Gravity.START
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        }
-        root.addView(themesEdit)
-        root.addView(button("Save themes") {
-            sp.edit().putString("themes", themesEdit.text.toString()).apply()
-            Toast.makeText(this, "Themes saved", Toast.LENGTH_SHORT).show()
-        })
-        root.addView(button("Reset themes to default") {
-            sp.edit().remove("themes").apply()
-            themesEdit.setText(Themes.DEFAULT)
-        })
-
-        setContentView(ScrollView(this).apply { addView(root) })
-
-        if (sp.getString("lastDate", null) == null) {
+        if (sp.getString("lastDate", null) == null && !sp.getBoolean("busy", false)) {
             sp.edit().putBoolean("busy", true).apply()
             Scheduler.runNow(this, "auto")
         }
-        val wm = WorkManager.getInstance(this)
-        wm.getWorkInfosForUniqueWorkLiveData("next").observe(this) { refresh() }
-        wm.getWorkInfosForUniqueWorkLiveData("auto").observe(this) { refresh() }
+        if (Engine.poolCount(this) < 3) Scheduler.refill(this)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+
+        setContent {
+            val scheme = dynamicDarkColorScheme(this).copy(
+                background = Color(0xFF0D0D10), surface = Color(0xFF0D0D10)
+            )
+            MaterialTheme(colorScheme = scheme) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Home() }
+            }
+        }
+    }
+}
+
+private val White70 = Color.White.copy(alpha = 0.72f)
+private val Heart = Color(0xFFFF3040)
+
+private fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+
+private fun timeLeft(): Pair<String, Float> {
+    val now = LocalDateTime.now()
+    val mins = Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay()).toMinutes()
+    val text = if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m"
+    return text to (1f - mins / 1440f).coerceIn(0f, 1f)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Home() {
+    val ctx = LocalContext.current
+    val sp = remember { Prefs.sp(ctx) }
+    val scope = rememberCoroutineScope()
+    var tick by remember { mutableIntStateOf(0) }
+
+    // Re-read state whenever settings change, the screen comes back, or every 30 s for the countdown.
+    val listener = remember { SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> tick++ } }
+    DisposableEffect(Unit) {
+        sp.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { sp.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) tick++ }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(Unit) { while (true) { delay(30_000); tick++ } }
+
+    val t = tick
+    val theme = remember(t) { sp.getString("curTheme", null) }
+    val busy = remember(t) { sp.getBoolean("busy", false) }
+    val liked = remember(t) { sp.getBoolean("curLiked", false) }
+    val day = remember(t) { sp.getInt("day", 1) }
+    val size = remember(t) { sp.getString("curSize", "") ?: "" }
+    val upNext = remember(t) { Engine.upNext(ctx) }
+    val ready = remember(t) { Engine.poolCount(ctx) }
+    val stamp = remember(t) { Engine.currentFile(ctx).lastModified() }
+
+    val hero by produceState<ImageBitmap?>(null, stamp) {
+        value = withContext(Dispatchers.IO) {
+            val f = Engine.currentFile(ctx)
+            if (f.exists()) BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 2 })
+                ?.asImageBitmap() else null
+        }
     }
 
-    override fun onResume() {
-        super.onResume()
-        refresh()
-    }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .windowInsetsPadding(WindowInsets.systemBars)
+            .padding(horizontal = 18.dp, vertical = 8.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Daily Walls", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                Text("A new 4K wallpaper every night", fontSize = 13.sp, color = White70)
+            }
+            Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = 0.08f)) {
+                Text(
+                    "$ready ready", fontSize = 12.sp, color = White70,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
 
-    private fun refresh() {
-        val sp = Prefs.sp(this)
-        val theme = sp.getString("curTheme", null)
-        status.text = when {
-            sp.getBoolean("busy", false) -> "Getting a wallpaper from Pinterest…"
-            theme == null -> "No wallpaper yet. Check your internet and tap Next."
-            else -> "Today: $theme · Day ${sp.getInt("day", 1)}\n${sp.getString("curSize", "")} · Ultra HD · changes after 12:00 AM"
+        // ---------- Hero: today's wallpaper ----------
+        Box(
+            Modifier.fillMaxWidth().height(480.dp).clip(RoundedCornerShape(30.dp)).background(Color(0xFF1A1A1F))
+        ) {
+            hero?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.35f), 0.2f to Color.Transparent,
+                        0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.88f)
+                    )
+                )
+            )
+            Row(Modifier.align(Alignment.TopStart).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Tag("4K")
+                if (size.isNotEmpty()) Tag(size)
+            }
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(20.dp)) {
+                Text("DAY $day", fontSize = 12.sp, letterSpacing = 1.5.sp, color = White70)
+                Text(
+                    theme ?: "No wallpaper yet", fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
+                    color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (upNext != null) "Up next · $upNext" else "",
+                        fontSize = 13.sp, color = White70, modifier = Modifier.weight(1f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    HeartButton(liked) {
+                        if (theme == null) return@HeartButton
+                        val now = !liked
+                        sp.edit().putBoolean("curLiked", now).commit()
+                        WallWidget.refresh(ctx)
+                        scope.launch {
+                            val msg = withContext(Dispatchers.IO) { WallWidget.likeWork(ctx, now) }
+                            toast(ctx, msg)
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Box(
+                        Modifier.size(56.dp).clip(CircleShape).background(Color.White)
+                            .clickable(enabled = !busy) {
+                                if (Engine.poolCount(ctx) > 0) {
+                                    scope.launch(Dispatchers.IO) { WallWidget.nextNow(ctx) }
+                                } else WallWidget.nextWork(ctx)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(painterResource(R.drawable.ic_next), "Next wallpaper", tint = Color(0xFF111111), modifier = Modifier.size(26.dp))
+                    }
+                }
+            }
+            if (busy) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                        Spacer(Modifier.height(12.dp))
+                        Text(if (ready > 0) "Setting wallpaper…" else "Finding a 4K wallpaper…", color = Color.White)
+                    }
+                }
+            }
         }
-        val f = Engine.currentFile(this)
-        if (f.exists()) {
-            BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 })
-                ?.let { preview.setImageBitmap(it) }
+
+        // ---------- Countdown ----------
+        val (left, progress) = remember(t) { timeLeft() }
+        Card {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Next wallpaper in", fontSize = 13.sp, color = White70)
+                    Text(left, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+                Text("changes after\n12:00 AM", fontSize = 12.sp, color = White70, lineHeight = 15.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(
+                progress = { progress }, modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)),
+                color = MaterialTheme.colorScheme.primary, trackColor = Color.White.copy(alpha = 0.1f)
+            )
         }
-        tasteText.text = Taste.summary(this)
-        val pm = getSystemService(PowerManager::class.java)
-        batteryBtn.visibility =
-            if (pm.isIgnoringBatteryOptimizations(packageName)) android.view.View.GONE else android.view.View.VISIBLE
+
+        // ---------- Mood ----------
+        Section("Mood")
+        val mood = remember(t) { Taste.mood(ctx) }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 8.dp)) {
+            items(Taste.Mood.values().toList()) { m ->
+                FilterChip(
+                    selected = m == mood,
+                    onClick = {
+                        if (m != mood) {
+                            Taste.setMood(ctx, m)
+                            Engine.clearPool(ctx)
+                            Scheduler.refill(ctx)
+                        }
+                    },
+                    label = { Text(m.label) }
+                )
+            }
+        }
+
+        // ---------- Taste ----------
+        val likes = remember(t) { Taste.likes(ctx) }
+        val avoids = remember(t) { Taste.avoids(ctx) }
+        Section("Your taste", action = if (likes.isNotEmpty() || avoids.isNotEmpty()) "Reset" else null) {
+            Taste.reset(ctx); toast(ctx, "Taste reset"); tick++
+        }
+        Card {
+            if (likes.isEmpty() && avoids.isEmpty()) {
+                Text(
+                    "Tap ♡ on wallpapers you love and Next on ones you don't. It learns from both and skips look-alikes.",
+                    fontSize = 14.sp, color = White70, lineHeight = 20.sp
+                )
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    likes.forEach { Chip(it, Icons.Filled.Favorite, Heart) }
+                    avoids.forEach { Chip(it, Icons.Filled.Close, White70) }
+                }
+            }
+        }
+
+        // ---------- Recent ----------
+        val history = remember(t) { History.list(ctx) }
+        var pick by remember { mutableStateOf<History.Item?>(null) }
+        if (history.isNotEmpty()) {
+            Section("Recent")
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(history, key = { it.id }) { item -> HistoryThumb(item) { pick = item } }
+            }
+        }
+        pick?.let { item ->
+            AlertDialog(
+                onDismissRequest = { pick = null },
+                title = { Text("Use this one again?") },
+                text = { Text(item.theme) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pick = null
+                        scope.launch {
+                            val ok = Engine.reapply(ctx, item)
+                            toast(ctx, if (ok) "Wallpaper set" else "Couldn't set it")
+                        }
+                    }) { Text("Set wallpaper") }
+                },
+                dismissButton = { TextButton(onClick = { pick = null }) { Text("Cancel") } }
+            )
+        }
+
+        // ---------- Themes ----------
+        ThemesSection(onChanged = { Engine.clearPool(ctx); Scheduler.refill(ctx); tick++ })
+
+        // ---------- App ----------
+        Section("App")
+        AppSection(t)
+
+        Spacer(Modifier.height(28.dp))
+        Text(
+            "Daily Walls · build ${Updater.currentBuild(ctx)}", fontSize = 12.sp, color = White70.copy(alpha = 0.5f),
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun HeartButton(liked: Boolean, onClick: () -> Unit) {
+    val scale = remember { Animatable(1f) }
+    LaunchedEffect(liked) {
+        if (liked) {
+            scale.snapTo(0.5f)
+            scale.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 380f))
+        }
+    }
+    Box(
+        Modifier.size(56.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)).clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+            if (liked) "Unlike" else "Like",
+            tint = if (liked) Heart else Color.White,
+            modifier = Modifier.size(28.dp).graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+        )
+    }
+}
+
+@Composable
+private fun Tag(text: String) {
+    Surface(shape = RoundedCornerShape(50), color = Color.Black.copy(alpha = 0.4f)) {
+        Text(text, fontSize = 11.sp, color = Color.White, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+    }
+}
+
+@Composable
+private fun Chip(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color) {
+    Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = 0.07f)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(text, fontSize = 13.sp, color = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, action: String? = null, onAction: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(top = 26.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.weight(1f))
+        if (action != null) TextButton(onClick = onAction) { Text(action) }
+    }
+}
+
+@Composable
+private fun Card(content: @Composable () -> Unit) {
+    Surface(
+        Modifier.fillMaxWidth().padding(top = 12.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = Color.White.copy(alpha = 0.06f)
+    ) {
+        Column(Modifier.padding(18.dp)) { content() }
+    }
+}
+
+@Composable
+private fun HistoryThumb(item: History.Item, onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    val img by produceState<ImageBitmap?>(null, item.id) {
+        value = withContext(Dispatchers.IO) {
+            val f = History.thumb(ctx, item)
+            if (f.exists()) BitmapFactory.decodeFile(f.path)?.asImageBitmap() else null
+        }
+    }
+    Column(Modifier.width(96.dp)) {
+        Box(Modifier.width(96.dp).height(200.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF1A1A1F)).clickable { onClick() }) {
+            img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            if (item.liked) Icon(
+                Icons.Filled.Favorite, null, tint = Heart,
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(16.dp)
+            )
+        }
+        Text(item.theme, fontSize = 12.sp, color = White70, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+    }
+}
+
+@Composable
+private fun ThemesSection(onChanged: () -> Unit) {
+    val ctx = LocalContext.current
+    var rows by remember { mutableStateOf(Themes.rows(ctx)) }
+    var adding by remember { mutableStateOf(false) }
+    fun save(new: List<Themes.Row>) {
+        if (new.none { it.enabled }) { toast(ctx, "Keep at least one theme on"); return }
+        rows = new
+        Themes.saveRows(ctx, new)
+        onChanged()
+    }
+    Section("Themes", action = "Add") { adding = true }
+    Text("${rows.count { it.enabled }} of ${rows.size} on · one per day, in this order", fontSize = 13.sp, color = White70)
+    Card {
+        rows.forEachIndexed { i, r ->
+            if (i > 0) HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(r.name, fontSize = 15.sp, color = if (r.enabled) Color.White else White70)
+                    Text(r.query, fontSize = 12.sp, color = White70.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Switch(checked = r.enabled, onCheckedChange = { on ->
+                    save(rows.mapIndexed { j, x -> if (j == i) x.copy(enabled = on) else x })
+                })
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).clickable { save(rows.filterIndexed { j, _ -> j != i }) },
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Filled.Delete, "Delete", tint = White70, modifier = Modifier.size(20.dp)) }
+            }
+        }
+        TextButton(onClick = {
+            Prefs.sp(ctx).edit().remove("themes").apply()
+            rows = Themes.rows(ctx)
+            onChanged()
+        }) { Text("Reset to default themes") }
+    }
+    if (adding) {
+        var name by remember { mutableStateOf("") }
+        var words by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { adding = false },
+            title = { Text("Add a theme") },
+            text = {
+                Column {
+                    OutlinedTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text("Waterfalls") }, singleLine = true)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(words, { words = it }, label = { Text("Pinterest search words") }, placeholder = { Text("waterfall jungle") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (name.isNotBlank()) {
+                        save(rows + Themes.Row(name.trim(), words.ifBlank { name }.trim(), true))
+                        adding = false
+                    }
+                }) { Text("Add") }
+            },
+            dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun AppSection(t: Int) {
+    val ctx = LocalContext.current
+    val sp = remember { Prefs.sp(ctx) }
+    val scope = rememberCoroutineScope()
+    val batteryOk = remember(t) { ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }
+    val canInstall = remember(t) { Updater.canInstall(ctx) }
+    val build = remember { Updater.currentBuild(ctx) }
+    val latest = remember(t) { sp.getInt("latestBuild", 0) }
+    val updError = remember(t) { sp.getString("updateError", null) }
+    var updStatus by remember { mutableStateOf<String?>(null) }
+    var updating by remember { mutableStateOf(false) }
+
+    Card {
+        SettingRow(
+            icon = if (batteryOk) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+            iconTint = if (batteryOk) Color(0xFF5DCAA5) else Color(0xFFEF9F27),
+            title = "Midnight change",
+            subtitle = if (batteryOk) "Allowed to run in the background" else "Samsung may block it. Allow background use.",
+            button = if (batteryOk) null else "Allow"
+        ) {
+            ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
+        }
+        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 6.dp))
+        SettingRow(
+            icon = Icons.Filled.Refresh,
+            iconTint = MaterialTheme.colorScheme.primary,
+            title = "Updates",
+            subtitle = updStatus ?: updError ?: when {
+                latest > build -> "New version ready (build $latest)"
+                else -> "Build $build · checks automatically twice a day"
+            },
+            button = when {
+                updating -> null
+                !canInstall -> "Allow"
+                latest > build -> "Install"
+                else -> "Check"
+            }
+        ) {
+            if (!canInstall) {
+                ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")))
+                return@SettingRow
+            }
+            updating = true
+            updStatus = "Checking…"
+            scope.launch {
+                updStatus = withContext(Dispatchers.IO) {
+                    try {
+                        val info = Updater.check(ctx)
+                        when {
+                            info == null -> "You're on the latest version"
+                            Updater.downloadAndInstall(ctx, info) -> "Installing build ${info.build}…"
+                            else -> "Download failed. Try again."
+                        }
+                    } catch (e: Exception) {
+                        e.message ?: "Couldn't check"
+                    }
+                }
+                updating = false
+            }
+        }
+        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 6.dp))
+        SettingRow(
+            icon = Icons.Filled.Info, iconTint = White70, title = "Widget",
+            subtitle = "Long-press your Spotify widget → Create stack → add \"Daily Walls\" and \"Daily Walls · blank\"."
+        )
+        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 6.dp))
+        SettingRow(
+            icon = Icons.Filled.Lock, iconTint = White70, title = "Safety",
+            subtitle = "Images only from Pinterest's servers, checked and re-saved as clean JPEGs. Nothing downloaded is ever run."
+        )
+    }
+}
+
+@Composable
+private fun SettingRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    button: String? = null,
+    onButton: () -> Unit = {}
+) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = iconTint, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, color = Color.White)
+            Text(subtitle, fontSize = 12.sp, color = White70, lineHeight = 16.sp)
+        }
+        if (button != null) {
+            Spacer(Modifier.width(8.dp))
+            FilledTonalButton(onClick = onButton, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) { Text(button) }
+        }
     }
 }

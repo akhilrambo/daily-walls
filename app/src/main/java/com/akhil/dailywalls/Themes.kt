@@ -34,6 +34,25 @@ object Themes {
             else Theme(parts[0].trim(), parts[0].trim())
         }
 
+    data class Row(val name: String, val query: String, val enabled: Boolean)
+
+    /** All themes including switched-off ones (stored as lines starting with "#"). */
+    fun rows(ctx: Context): List<Row> {
+        val text = Prefs.sp(ctx).getString("themes", DEFAULT) ?: DEFAULT
+        return text.lines().map { it.trim() }.filter { it.isNotEmpty() && it != "#" }.map { line ->
+            val on = !line.startsWith("#")
+            val body = line.removePrefix("#").trim()
+            val parts = body.split("|", limit = 2)
+            val name = parts[0].trim()
+            Row(name, if (parts.size == 2 && parts[1].isNotBlank()) parts[1].trim() else name, on)
+        }
+    }
+
+    fun saveRows(ctx: Context, rows: List<Row>) {
+        val text = rows.joinToString("\n") { (if (it.enabled) "" else "# ") + it.name + " | " + it.query }
+        Prefs.sp(ctx).edit().putString("themes", text).apply()
+    }
+
     fun load(ctx: Context): List<Theme> {
         val list = parse(Prefs.sp(ctx).getString("themes", DEFAULT) ?: DEFAULT)
         return list.ifEmpty { parse(DEFAULT) }

@@ -78,6 +78,18 @@ object Taste {
         Prefs.sp(ctx).edit().remove("tasteWords").remove("tasteThemes").remove("dislikedSigs").apply()
     }
 
+    fun likes(ctx: Context): List<String> {
+        val w = words(ctx)
+        return w.keys().asSequence().map { it to w.optDouble(it) }.filter { it.second > 0.9 }
+            .sortedByDescending { it.second }.take(10).map { it.first }.toList()
+    }
+
+    fun avoids(ctx: Context): List<String> {
+        val w = words(ctx)
+        return w.keys().asSequence().map { it to w.optDouble(it) }.filter { it.second < -1.4 }
+            .sortedBy { it.second }.take(10).map { it.first }.toList()
+    }
+
     fun summary(ctx: Context): String {
         val w = words(ctx)
         val pairs = w.keys().asSequence().map { it to w.optDouble(it) }.toList()

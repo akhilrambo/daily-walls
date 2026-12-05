@@ -27,12 +27,18 @@ class ChangeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val sp = Prefs.sp(ctx)
         val mode = inputData.getString("mode") ?: "check"
         try {
+            if (mode == "refill") {
+                Engine.refill(ctx)
+                return Result.success()
+            }
             if (mode == "next") {
                 Engine.change(ctx)
             } else if (sp.getString("lastDate", null) != LocalDate.now().toString()) {
                 val ok = Engine.change(ctx)
                 if (!ok && mode == "auto" && runAttemptCount < 5) return Result.retry()
             }
+            if (mode == "check") Updater.backgroundCheck(ctx)
+            if (Engine.poolCount(ctx) < 3) Scheduler.refill(ctx)
         } finally {
             sp.edit().putBoolean("busy", false).apply()
             WallWidget.refresh(ctx)
@@ -63,6 +69,14 @@ object Scheduler {
         val at = LocalDate.now().plusDays(1).atTime(0, 1)
             .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+    }
+
+    fun refill(ctx: Context) {
+        val req = OneTimeWorkRequestBuilder<ChangeWorker>()
+            .setInputData(workDataOf("mode" to "refill"))
+            .setConstraints(online)
+            .build()
+        WorkManager.getInstance(ctx).enqueueUniqueWork("refill", ExistingWorkPolicy.KEEP, req)
     }
 
     fun runNow(ctx: Context, mode: String) {
