@@ -122,11 +122,11 @@ class MainActivity : ComponentActivity() {
         val sp = Prefs.sp(this)
         // Opening the app also catches up if midnight's change hasn't happened yet.
         if (Daily.isNewDay(this)) {
-            sp.edit().putBoolean("busy", true).apply()
+            Prefs.setBusy(this, true)
             val app = applicationContext
             Thread {
                 try { Daily.changeNowIfNewDay(app) } finally {
-                    if (!Daily.isNewDay(app) || Engine.poolCount(app) > 0) sp.edit().putBoolean("busy", false).apply()
+                    if (!Daily.isNewDay(app) || Engine.poolCount(app) > 0) Prefs.setBusy(app, false)
                     WallWidget.refresh(app)
                 }
             }.start()
@@ -192,7 +192,7 @@ private fun Home(onSettings: () -> Unit) {
 
     val t = tick
     val theme = remember(t) { sp.getString("curTheme", null) }
-    val busy = remember(t) { sp.getBoolean("busy", false) }
+    val busy = remember(t) { Prefs.isBusy(ctx) }
     val liked = remember(t) { sp.getBoolean("curLiked", false) }
     val day = remember(t) { sp.getInt("day", 1) }
     val size = remember(t) { sp.getString("curSize", "") ?: "" }
@@ -676,7 +676,24 @@ private fun SettingsScreen(onBack: () -> Unit, open: (String) -> Unit) {
             Divider()
             Item("Changes at", "Every night, just after midnight") { Text("12:00 AM", fontSize = 14.sp, color = White70) }
             Divider()
-            Item("Quality", "Upright, phone-shaped images only") { Text("4K+", fontSize = 14.sp, color = White70) }
+            var quality by remember { mutableStateOf(sp.getString("quality", "uhd") ?: "uhd") }
+            var openQ by remember { mutableStateOf(false) }
+            Item("Quality", "Upright, phone-shaped images only", onClick = { openQ = true }) {
+                Box {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (quality == "qhd") "Quad HD+" else "4K only", fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.KeyboardArrowDown, null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                    DropdownMenu(expanded = openQ, onDismissRequest = { openQ = false }) {
+                        listOf("uhd" to "4K only (2160 × 3840+)", "qhd" to "Quad HD or better (1440 × 2560+)").forEach { (k, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                openQ = false
+                                if (k != quality) { quality = k; sp.edit().putString("quality", k).apply(); Engine.clearPool(ctx); Scheduler.refill(ctx) }
+                            }, trailingIcon = { if (k == quality) Icon(Icons.Filled.CheckCircle, null) })
+                        }
+                    }
+                }
+            }
         }
 
         // Widget
@@ -707,6 +724,19 @@ private fun SettingsScreen(onBack: () -> Unit, open: (String) -> Unit) {
                 if (likes.isEmpty() && avoids.isEmpty()) "Nothing yet. Use ♡ and Next." else "${likes.size} likes · ${avoids.size} avoids",
                 onClick = { open("taste") }
             ) { Arrow() }
+        }
+
+        // Status
+        Group("Download status") {
+            val log = remember(t) { sp.getString("fetchLog", null) }
+            val at = remember(t) { sp.getLong("fetchLogAt", 0) }
+            val ready = remember(t) { Engine.poolCount(ctx) }
+            Item("Ready wallpapers", "Downloaded and waiting, so Next is instant") { Text("$ready of 3", fontSize = 14.sp, color = White70) }
+            Divider()
+            val ago = if (at == 0L) "" else " · " + android.text.format.DateUtils.getRelativeTimeSpanString(at).toString()
+            Item("Last search", (log ?: "No searches yet") + ago)
+            Divider()
+            Item("Search again now", "Fills up the ready wallpapers", onClick = { Scheduler.refill(ctx); toast(ctx, "Searching Pinterest…") }) { Arrow() }
         }
 
         // App

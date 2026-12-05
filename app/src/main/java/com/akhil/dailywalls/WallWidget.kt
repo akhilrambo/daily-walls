@@ -94,12 +94,15 @@ class WallWidget : AppWidgetProvider() {
         fun nextNow(ctx: Context) {
             val sp = Prefs.sp(ctx)
             if (!sp.getBoolean("curLiked", false)) Taste.react(ctx, like = false)
-            sp.edit().putBoolean("busy", true).apply()
+            Prefs.setBusy(ctx, true)
             refresh(ctx)
             try {
-                kotlinx.coroutines.runBlocking { Engine.change(ctx) }
+                val ok = kotlinx.coroutines.runBlocking { Engine.change(ctx) }
+                if (!ok) android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    Toast.makeText(ctx, sp.getString("fetchLog", null) ?: "Couldn't get a new wallpaper", Toast.LENGTH_LONG).show()
+                }
             } finally {
-                sp.edit().putBoolean("busy", false).apply()
+                Prefs.setBusy(ctx, false)
                 refresh(ctx)
                 Scheduler.refill(ctx)
             }
@@ -108,7 +111,7 @@ class WallWidget : AppWidgetProvider() {
         /** Next button: counts as "don't like" unless you hearted it. */
         fun nextWork(ctx: Context) {
             if (!Prefs.sp(ctx).getBoolean("curLiked", false)) Taste.react(ctx, like = false)
-            Prefs.sp(ctx).edit().putBoolean("busy", true).apply()
+            Prefs.setBusy(ctx, true)
             refresh(ctx)
             Scheduler.runNow(ctx, "next")
         }
@@ -151,7 +154,7 @@ class WallWidget : AppWidgetProvider() {
             v.setTextViewText(
                 R.id.title,
                 when {
-                    sp.getBoolean("busy", false) -> "Getting the next one…"
+                    Prefs.isBusy(ctx) -> "Getting the next one…"
                     theme == null -> "Tap next to start"
                     else -> theme
                 }

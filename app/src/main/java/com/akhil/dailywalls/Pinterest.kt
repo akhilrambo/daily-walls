@@ -17,9 +17,10 @@ object Pinterest {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     fun search(query: String): List<Pin> {
-        val fromApi = try { searchApi(query) } catch (e: Exception) { Log.w(TAG, "api failed", e); emptyList() }
+        lastError = null
+        val fromApi = try { searchApi(query) } catch (e: Exception) { Log.w(TAG, "api failed", e); lastError = "Pinterest: ${e.message}"; emptyList() }
         if (fromApi.isNotEmpty()) return fromApi
-        return try { searchHtml(query) } catch (e: Exception) { Log.w(TAG, "html failed", e); emptyList() }
+        return try { searchHtml(query) } catch (e: Exception) { Log.w(TAG, "html failed", e); lastError = "Pinterest: ${e.message}"; emptyList() }
     }
 
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
@@ -46,28 +47,37 @@ object Pinterest {
         }
     }
 
+    @Volatile var lastError: String? = null
+
     private fun searchApi(q: String): List<Pin> {
         val src = "/search/pins/?q=${enc(q)}&rs=typed"
-        val data = JSONObject()
-            .put("options", JSONObject()
+        val out = LinkedHashMap<String, Pin>()
+        var bookmark: String? = null
+        for (page in 0 until 3) {
+            val opts = JSONObject()
                 .put("query", q)
                 .put("scope", "pins")
                 .put("rs", "typed")
                 .put("page_size", 50)
-                .put("redux_normalize_feed", true))
-            .put("context", JSONObject())
-        val url = "https://www.pinterest.com/resource/BaseSearchResource/get/" +
-            "?source_url=${enc(src)}&data=${enc(data.toString())}"
-        val body = getText(url, mapOf(
-            "Accept" to "application/json, text/javascript, */*; q=0.01",
-            "X-Requested-With" to "XMLHttpRequest",
-            "X-Pinterest-AppState" to "active",
-            "X-Pinterest-Source-Url" to src,
-            "X-Pinterest-PWS-Handler" to "www/search/[scope].js",
-            "Referer" to "https://www.pinterest.com/"
-        ))
-        val out = LinkedHashMap<String, Pin>()
-        walk(JSONObject(body), out)
+                .put("redux_normalize_feed", true)
+            if (bookmark != null) opts.put("bookmarks", org.json.JSONArray().put(bookmark))
+            val data = JSONObject().put("options", opts).put("context", JSONObject())
+            val url = "https://www.pinterest.com/resource/BaseSearchResource/get/" +
+                "?source_url=${enc(src)}&data=${enc(data.toString())}"
+            val body = getText(url, mapOf(
+                "Accept" to "application/json, text/javascript, */*; q=0.01",
+                "X-Requested-With" to "XMLHttpRequest",
+                "X-Pinterest-AppState" to "active",
+                "X-Pinterest-Source-Url" to src,
+                "X-Pinterest-PWS-Handler" to "www/search/[scope].js",
+                "Referer" to "https://www.pinterest.com/"
+            ))
+            val json = JSONObject(body)
+            val before = out.size
+            walk(json, out)
+            bookmark = json.optJSONObject("resource_response")?.optString("bookmark")?.takeIf { it.isNotEmpty() && it != "-end-" }
+            if (bookmark == null || out.size == before) break
+        }
         return out.values.toList()
     }
 

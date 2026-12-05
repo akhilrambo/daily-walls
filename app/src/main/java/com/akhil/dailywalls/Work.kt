@@ -42,7 +42,7 @@ class ChangeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             if (mode == "check") Updater.backgroundCheck(ctx)
             if (Engine.poolCount(ctx) < 3) Scheduler.refill(ctx)
         } finally {
-            sp.edit().putBoolean("busy", false).apply()
+            Prefs.setBusy(ctx, false)
             WallWidget.refresh(ctx)
         }
         return Result.success()

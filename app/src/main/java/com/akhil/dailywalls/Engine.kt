@@ -39,9 +39,15 @@ object Engine {
     private val suffixes = listOf(
         "phone wallpaper 4k", "iphone wallpaper 4k", "4k mobile wallpaper", "phone wallpaper uhd", "8k phone wallpaper"
     )
-    // Ultra HD (4K) held upright: at least 2160 × 3840.
+    // Ultra HD (4K) held upright: at least 2160 × 3840. "Quad HD or better" allows 1440 × 2560.
     private const val MIN_W = 2160
-    private const val MIN_H = 3840
+    private fun minSize(ctx: Context): Pair<Int, Int> =
+        if (Prefs.sp(ctx).getString("quality", "uhd") == "qhd") 1440 to 2560 else 2160 to 3840
+
+    /** Last search, in plain words, shown in Settings → Download status. */
+    fun report(ctx: Context, msg: String) {
+        Prefs.sp(ctx).edit().putString("fetchLog", msg).putLong("fetchLogAt", System.currentTimeMillis()).apply()
+    }
 
     fun currentFile(ctx: Context) = File(ctx.filesDir, "current.img")
     fun thumbFile(ctx: Context) = File(ctx.filesDir, "thumb.png")
@@ -212,36 +218,55 @@ object Engine {
         val sp = Prefs.sp(ctx)
         val used = sp.getStringSet("used", emptySet()) ?: emptySet()
         val mood = Taste.mood(ctx).words
+        val (minW, minH) = minSize(ctx)
         val raw = File.createTempFile("raw", ".download", ctx.cacheDir)
         val (screenW, _) = screenSize(ctx)
-        for (attempt in 0 until 7) {
-            val q = listOf(theme.query, mood, suffixes.random()).filter { it.isNotBlank() }.joinToString(" ")
-            val pins = Pinterest.search(q)
-                .filter { it.width >= MIN_W && it.height >= MIN_H && Orientation.phoneShaped(it.width, it.height) }
-                .filter { !Orientation.desktopText(it.text) }
-                .filter { Security.allowedImageUrl(it.url) }
-                .filter { !ContentFilter.blocked(it.text + " " + it.url) }
-                .filter { it.url !in used }
-                // Best match for your taste first, with some randomness so it doesn't get stuck.
-                .map { it to Taste.score(ctx, it.text) + Random.nextDouble(0.0, 1.5) }
-                .filter { it.second > -2.0 }
-                .sortedByDescending { it.second }
-                .map { it.first }
-            Log.i(TAG, "query '$q' -> ${pins.size} usable pins")
-            for (p in pins.take(10)) {
-                if (!Pinterest.download(p.url, raw)) continue
-                val bmp = Security.sanitize(raw, dest, maxOf(screenW, MIN_W)) ?: continue
-                if (!Orientation.phoneShaped(bmp.width, bmp.height) || Orientation.looksSideways(bmp)) {
-                    Log.i(TAG, "skipped: not upright phone-shaped")
+        var found = 0; var bigEnough = 0; var phoneShaped = 0; var tried = 0; var sideways = 0; var failed = 0
+        var err: String? = null
+        try {
+            for (attempt in 0 until 7) {
+                val q = listOf(theme.query, mood, suffixes.random()).filter { it.isNotBlank() }.joinToString(" ")
+                val all = Pinterest.search(q)
+                if (Pinterest.lastError != null) err = Pinterest.lastError
+                found += all.size
+                val big = all.filter { it.width >= minW && it.height >= minH }
+                bigEnough += big.size
+                val pins = big
+                    .filter { Orientation.phoneShaped(it.width, it.height) }
+                    .also { phoneShaped += it.size }
+                    .filter { !Orientation.desktopText(it.text) }
+                    .filter { Security.allowedImageUrl(it.url) }
+                    .filter { !ContentFilter.blocked(it.text + " " + it.url) }
+                    .filter { it.url !in used }
+                    .map { it to Taste.score(ctx, it.text) + Random.nextDouble(0.0, 1.5) }
+                    .filter { it.second > -2.0 }
+                    .sortedByDescending { it.second }
+                    .map { it.first }
+                for (p in pins.take(10)) {
+                    tried++
+                    if (!Pinterest.download(p.url, raw)) { failed++; continue }
+                    val bmp = Security.sanitize(raw, dest, maxOf(screenW, minW)) ?: run { failed++; null } ?: continue
+                    if (!Orientation.phoneShaped(bmp.width, bmp.height) || Orientation.looksSideways(bmp)) {
+                        sideways++; markUsed(ctx, p.url); continue
+                    }
+                    val sig = Taste.signature(bmp)
                     markUsed(ctx, p.url)
-                    continue
+                    if (Taste.looksDisliked(ctx, sig)) continue
+                    report(ctx, "OK · ${theme.name}: ${p.width}×${p.height}")
+                    return Meta(theme.name, p.url, p.width, p.height, p.text, sig)
                 }
-                val sig = Taste.signature(bmp)
-                markUsed(ctx, p.url)
-                if (Taste.looksDisliked(ctx, sig)) { Log.i(TAG, "skipped look-alike of a disliked one"); continue }
-                return Meta(theme.name, p.url, p.width, p.height, p.text, sig)
             }
+        } finally {
+            raw.delete()
         }
+        val q = if (minW >= 2160) "4K" else "Quad HD"
+        report(ctx, when {
+            found == 0 && err != null -> "Couldn't reach Pinterest (${err.take(60)})"
+            found == 0 -> "Pinterest returned no results for ${theme.name}"
+            bigEnough == 0 -> "${theme.name}: $found pins found, none $q or bigger"
+            phoneShaped == 0 -> "${theme.name}: $bigEnough $q pins, none phone-shaped"
+            else -> "${theme.name}: $phoneShaped good pins, $failed failed to download, $sideways were sideways"
+        })
         return null
     }
 
