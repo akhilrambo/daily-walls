@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Daily Walls</string>
+    <string name="wall_widget_name">Daily Walls</string>
+    <string name="wall_widget_desc">Today\'s wallpaper with a Next button</string>
+    <string name="blank_widget_name">Daily Walls · blank</string>
+    <string name="blank_widget_desc">Empty page for your widget stack</string>
+    <string name="next">Next wallpaper</string>
+    <string name="save">Save to Gallery</string>
+</resources>
