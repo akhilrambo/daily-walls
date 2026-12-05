@@ -170,6 +170,16 @@ object Engine {
         }
     }
 
+    /** Next theme in order, but themes you keep skipping only come up now and then. */
+    private fun pickTheme(ctx: Context, themes: List<Theme>, from: Int): Int {
+        for (step in 1..themes.size) {
+            val i = (from + step).mod(themes.size)
+            val w = Taste.themeWeight(ctx, themes[i].name)
+            if (w > -3.0 || Random.nextDouble() < 0.2) return i
+        }
+        return (from + 1).mod(themes.size)
+    }
+
     /** Put an earlier wallpaper back. */
     suspend fun reapply(ctx: Context, item: History.Item): Boolean = mutex.withLock {
         withContext(Dispatchers.IO) {
