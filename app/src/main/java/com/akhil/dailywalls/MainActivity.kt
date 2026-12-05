@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Scheduler.ensure(this)
+        History.cleanup(this)
         val sp = Prefs.sp(this)
         if (sp.getString("lastDate", null) == null && !sp.getBoolean("busy", false)) {
             sp.edit().putBoolean("busy", true).apply()
@@ -336,7 +337,7 @@ private fun Home() {
             AlertDialog(
                 onDismissRequest = { pick = null },
                 title = { Text("Use this one again?") },
-                text = { Text(item.theme) },
+                text = { Text(item.theme + " · downloads it again from Pinterest") },
                 confirmButton = {
                     TextButton(onClick = {
                         pick = null

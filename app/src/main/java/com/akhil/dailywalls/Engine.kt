@@ -145,7 +145,7 @@ object Engine {
             .putString("curSig", meta.sig)
             .putBoolean("curLiked", false)
             .apply()
-        History.add(ctx, currentFile(ctx), meta.theme)
+        History.add(ctx, currentFile(ctx), meta.theme, meta.url)
         WallWidget.refresh(ctx)
         return true
     }
@@ -180,22 +180,30 @@ object Engine {
         return (from + 1).mod(themes.size)
     }
 
-    /** Put an earlier wallpaper back. */
+    /** Put an earlier wallpaper back: downloads it again from Pinterest (nothing old is kept on the phone). */
     suspend fun reapply(ctx: Context, item: History.Item): Boolean = mutex.withLock {
         withContext(Dispatchers.IO) {
+            val app = ctx.applicationContext
+            if (item.url.isEmpty() || !Security.allowedImageUrl(item.url)) return@withContext false
+            val raw = File.createTempFile("raw", ".download", app.cacheDir)
+            val clean = File.createTempFile("again", ".img", app.cacheDir)
             try {
-                val app = ctx.applicationContext
-                val f = History.full(app, item)
-                if (!f.exists() || !apply(app, f)) return@withContext false
-                f.copyTo(currentFile(app), overwrite = true)
+                if (!Pinterest.download(item.url, raw)) return@withContext false
+                Security.sanitize(raw, clean, maxOf(screenSize(app).first, MIN_W)) ?: return@withContext false
+                if (!apply(app, clean)) return@withContext false
+                clean.copyTo(currentFile(app), overwrite = true)
                 Prefs.sp(app).edit()
-                    .putString("curTheme", item.theme)
+                    .putString("curTheme", item.theme).putString("curUrl", item.url)
                     .putString("curText", "").putString("curSig", "")
                     .putBoolean("curLiked", item.liked)
                     .apply()
                 WallWidget.refresh(app)
                 true
-            } catch (e: Exception) { Log.e(TAG, "reapply failed", e); false }
+            } catch (e: Exception) {
+                Log.e(TAG, "reapply failed", e); false
+            } finally {
+                raw.delete(); clean.delete()
+            }
         }
     }
 

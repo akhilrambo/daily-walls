@@ -72,7 +72,7 @@ class WallWidget : AppWidgetProvider() {
         fun likeWork(ctx: Context, nowLiked: Boolean): String = try {
             Taste.react(ctx, like = true, undo = !nowLiked)
             History.setLatestLiked(ctx, nowLiked)
-            if (nowLiked) { if (Gallery.save(ctx)) "Liked · saved to Gallery" else "Liked" } else "Like removed"
+            if (nowLiked) "Liked" else "Like removed"
         } catch (e: Exception) {
             Log.e("WallWidget", "like failed", e)
             "Couldn't save: ${e.message}"

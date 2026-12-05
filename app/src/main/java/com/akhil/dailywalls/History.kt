@@ -7,9 +7,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** Keeps your last 15 wallpapers so you can put one back. */
+/** Remembers your last 15 wallpapers as small thumbnails only; the images themselves are deleted after use. */
 object History {
-    data class Item(val id: Long, val theme: String, val liked: Boolean)
+    data class Item(val id: Long, val theme: String, val liked: Boolean, val url: String = "")
 
     private const val MAX = 15
     private fun dir(ctx: Context) = File(ctx.filesDir, "history").apply { mkdirs() }
@@ -20,20 +20,19 @@ object History {
         val arr = JSONArray(Prefs.sp(ctx).getString("history", "[]"))
         return (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
-            Item(o.getLong("id"), o.optString("theme"), o.optBoolean("liked"))
+            Item(o.getLong("id"), o.optString("theme"), o.optBoolean("liked"), o.optString("url"))
         }
     }
 
     private fun save(ctx: Context, items: List<Item>) {
         val arr = JSONArray()
-        items.forEach { arr.put(JSONObject().put("id", it.id).put("theme", it.theme).put("liked", it.liked)) }
+        items.forEach { arr.put(JSONObject().put("id", it.id).put("theme", it.theme).put("liked", it.liked).put("url", it.url)) }
         Prefs.sp(ctx).edit().putString("history", arr.toString()).apply()
     }
 
-    fun add(ctx: Context, current: File, theme: String) {
+    fun add(ctx: Context, current: File, theme: String, url: String) {
         try {
-            val item = Item(System.currentTimeMillis(), theme, false)
-            current.copyTo(full(ctx, item), overwrite = true)
+            val item = Item(System.currentTimeMillis(), theme, false, url)
             val o = BitmapFactory.Options().apply { inSampleSize = 4 }
             BitmapFactory.decodeFile(current.path, o)?.let { b ->
                 val w = 270
@@ -47,6 +46,11 @@ object History {
             save(ctx, items.take(MAX))
         } catch (_: Exception) {
         }
+    }
+
+    /** Deletes any full-size copies left by older versions of the app. */
+    fun cleanup(ctx: Context) {
+        dir(ctx).listFiles()?.forEach { if (!it.name.endsWith("_t.jpg")) it.delete() }
     }
 
     /** Mark the newest entry liked/unliked to match the heart. */
