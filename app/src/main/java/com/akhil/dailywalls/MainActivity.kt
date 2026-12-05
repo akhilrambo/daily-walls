@@ -13,6 +13,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
@@ -53,8 +54,16 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -132,7 +141,16 @@ class MainActivity : ComponentActivity() {
                 background = Color(0xFF0D0D10), surface = Color(0xFF0D0D10)
             )
             MaterialTheme(colorScheme = scheme) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Home() }
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    var screen by remember { mutableStateOf("home") }
+                    BackHandler(enabled = screen != "home") { screen = if (screen == "settings") "home" else "settings" }
+                    when (screen) {
+                        "settings" -> SettingsScreen(onBack = { screen = "home" }, open = { screen = it })
+                        "themes" -> SubPage("Themes", onBack = { screen = "settings" }) { ThemesSection(onChanged = { Engine.clearPool(this@MainActivity); Scheduler.refill(this@MainActivity) }) }
+                        "taste" -> SubPage("Your taste", onBack = { screen = "settings" }) { TastePage() }
+                        else -> Home(onSettings = { screen = "settings" })
+                    }
+                }
             }
         }
     }
@@ -152,7 +170,7 @@ private fun timeLeft(): Pair<String, Float> {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Home() {
+private fun Home(onSettings: () -> Unit) {
     val ctx = LocalContext.current
     val sp = remember { Prefs.sp(ctx) }
     val scope = rememberCoroutineScope()
@@ -202,12 +220,10 @@ private fun Home() {
                 Text("Daily Walls", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 Text("A new 4K wallpaper every night", fontSize = 13.sp, color = White70)
             }
-            Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = 0.08f)) {
-                Text(
-                    "$ready ready", fontSize = 12.sp, color = White70,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { onSettings() },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Filled.Settings, "Settings", tint = Color.White, modifier = Modifier.size(22.dp)) }
         }
 
         // ---------- Hero: today's wallpaper ----------
@@ -292,45 +308,6 @@ private fun Home() {
             )
         }
 
-        // ---------- Mood ----------
-        Section("Mood")
-        val mood = remember(t) { Taste.mood(ctx) }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 8.dp)) {
-            items(Taste.Mood.values().toList()) { m ->
-                FilterChip(
-                    selected = m == mood,
-                    onClick = {
-                        if (m != mood) {
-                            Taste.setMood(ctx, m)
-                            Engine.clearPool(ctx)
-                            Scheduler.refill(ctx)
-                        }
-                    },
-                    label = { Text(m.label) }
-                )
-            }
-        }
-
-        // ---------- Taste ----------
-        val likes = remember(t) { Taste.likes(ctx) }
-        val avoids = remember(t) { Taste.avoids(ctx) }
-        Section("Your taste", action = if (likes.isNotEmpty() || avoids.isNotEmpty()) "Reset" else null) {
-            Taste.reset(ctx); toast(ctx, "Taste reset"); tick++
-        }
-        Card {
-            if (likes.isEmpty() && avoids.isEmpty()) {
-                Text(
-                    "Tap ♡ on wallpapers you love and Next on ones you don't. It learns from both and skips look-alikes.",
-                    fontSize = 14.sp, color = White70, lineHeight = 20.sp
-                )
-            } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    likes.forEach { Chip(it, Icons.Filled.Favorite, Heart) }
-                    avoids.forEach { Chip(it, Icons.Filled.Close, White70) }
-                }
-            }
-        }
-
         // ---------- Recent ----------
         val history = remember(t) { History.list(ctx) }
         var pick by remember { mutableStateOf<History.Item?>(null) }
@@ -357,13 +334,6 @@ private fun Home() {
                 dismissButton = { TextButton(onClick = { pick = null }) { Text("Cancel") } }
             )
         }
-
-        // ---------- Themes ----------
-        ThemesSection(onChanged = { Engine.clearPool(ctx); Scheduler.refill(ctx); tick++ })
-
-        // ---------- App ----------
-        Section("App")
-        AppSection(t)
 
         Spacer(Modifier.height(28.dp))
         Text(
@@ -466,7 +436,7 @@ private fun ThemesSection(onChanged: () -> Unit) {
         Themes.saveRows(ctx, new)
         onChanged()
     }
-    Section("Themes", action = "Add") { adding = true }
+    Section("Your themes", action = "+ Add") { adding = true }
     Text("${rows.count { it.enabled }} of ${rows.size} on · one per day, in this order", fontSize = 13.sp, color = White70)
     Card {
         rows.forEachIndexed { i, r ->
@@ -579,25 +549,6 @@ private fun AppSection(t: Int) {
             }
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 6.dp))
-        var spin by remember { mutableStateOf(sp.getBoolean("spin", true)) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Refresh, null, tint = White70, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Spinning record", fontSize = 15.sp, color = Color.White)
-                Text("Turn off to save a little battery", fontSize = 12.sp, color = White70)
-            }
-            Switch(checked = spin, onCheckedChange = {
-                spin = it
-                sp.edit().putBoolean("spin", it).apply()
-                WallWidget.refresh(ctx)
-            })
-        }
-        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 6.dp))
-        SettingRow(
-            icon = Icons.Filled.Info, iconTint = White70, title = "Widget",
-            subtitle = "Long-press your Spotify widget → Create stack → add \"Daily Walls\" and \"Daily Walls · blank\"."
-        )
         HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 6.dp))
         SettingRow(
             icon = Icons.Filled.Lock, iconTint = White70, title = "Safety",
@@ -627,4 +578,172 @@ private fun SettingRow(
             FilledTonalButton(onClick = onButton, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) { Text(button) }
         }
     }
+}
+
+
+// ---------------- Settings ----------------
+
+@Composable
+private fun SubPage(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .windowInsetsPadding(WindowInsets.systemBars).padding(horizontal = 18.dp, vertical = 8.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable { onBack() }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White)
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(title, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
+        content()
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+@Composable
+private fun Group(title: String, content: @Composable () -> Unit) {
+    Text(title, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 6.dp, top = 22.dp, bottom = 8.dp))
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = Color.White.copy(alpha = 0.06f)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { content() }
+    }
+}
+
+@Composable
+private fun Divider() = HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+
+/** A tappable row: title, subtitle, and whatever goes on the right (arrow, switch, value). */
+@Composable
+private fun Item(
+    title: String,
+    subtitle: String? = null,
+    onClick: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {}
+) {
+    Row(
+        Modifier.fillMaxWidth().let { if (onClick != null) it.clickable { onClick() } else it }.padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, color = Color.White)
+            if (subtitle != null) Text(subtitle, fontSize = 13.sp, color = White70, lineHeight = 17.sp)
+        }
+        trailing()
+    }
+}
+
+@Composable
+private fun Arrow() = Icon(Icons.Filled.KeyboardArrowRight, null, tint = White70)
+
+@Composable
+private fun SettingsScreen(onBack: () -> Unit, open: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val sp = remember { Prefs.sp(ctx) }
+    var tick by remember { mutableIntStateOf(0) }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) tick++ }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    val t = tick
+    SubPage("Settings", onBack) {
+        // Wallpaper
+        Group("Wallpaper") {
+            var mood by remember { mutableStateOf(Taste.mood(ctx)) }
+            var open1 by remember { mutableStateOf(false) }
+            Item("Mood", "Shapes which wallpapers it picks", onClick = { open1 = true }) {
+                Box {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(mood.label, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.KeyboardArrowDown, null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                    DropdownMenu(expanded = open1, onDismissRequest = { open1 = false }) {
+                        Taste.Mood.values().forEach { m ->
+                            DropdownMenuItem(text = { Text(m.label) }, onClick = {
+                                open1 = false
+                                if (m != mood) {
+                                    mood = m; Taste.setMood(ctx, m); Engine.clearPool(ctx); Scheduler.refill(ctx)
+                                }
+                            }, trailingIcon = { if (m == mood) Icon(Icons.Filled.CheckCircle, null) })
+                        }
+                    }
+                }
+            }
+            Divider()
+            val rows = remember(t) { Themes.rows(ctx) }
+            Item("Themes", "${rows.count { it.enabled }} of ${rows.size} on · one per day", onClick = { open("themes") }) { Arrow() }
+            Divider()
+            Item("Changes at", "Every night, just after midnight") { Text("12:00 AM", fontSize = 14.sp, color = White70) }
+            Divider()
+            Item("Quality", "Upright, phone-shaped images only") { Text("4K+", fontSize = 14.sp, color = White70) }
+        }
+
+        // Widget
+        Group("Widget") {
+            var spin by remember { mutableStateOf(sp.getBoolean("spin", true)) }
+            Item("Spinning record", "Turn off to save a little battery") {
+                Switch(checked = spin, onCheckedChange = {
+                    spin = it; sp.edit().putBoolean("spin", it).apply(); WallWidget.refresh(ctx)
+                })
+            }
+            Divider()
+            var help by remember { mutableStateOf(false) }
+            Item("How to add the widget", if (help) null else "Put it in your Spotify stack", onClick = { help = !help }) {
+                Icon(if (help) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, null, tint = White70)
+            }
+            if (help) Text(
+                "1. Long-press your Spotify widget → Create stack.\n2. Add \"Daily Walls\" and \"Daily Walls · blank\".\n3. Tap the record cover to see what's up next.",
+                fontSize = 13.sp, color = White70, lineHeight = 19.sp, modifier = Modifier.padding(bottom = 14.dp)
+            )
+        }
+
+        // Taste
+        Group("Your taste") {
+            val likes = remember(t) { Taste.likes(ctx) }
+            val avoids = remember(t) { Taste.avoids(ctx) }
+            Item(
+                "What it has learned",
+                if (likes.isEmpty() && avoids.isEmpty()) "Nothing yet. Use ♡ and Next." else "${likes.size} likes · ${avoids.size} avoids",
+                onClick = { open("taste") }
+            ) { Arrow() }
+        }
+
+        // App
+        Text("App", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 6.dp, top = 22.dp, bottom = 8.dp))
+        AppSection(t)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TastePage() {
+    val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    val t = tick
+    val likes = remember(t) { Taste.likes(ctx) }
+    val avoids = remember(t) { Taste.avoids(ctx) }
+    Text("Tap ♡ on wallpapers you love and Next on ones you don't. It learns from both and skips look-alikes.",
+        fontSize = 14.sp, color = White70, lineHeight = 20.sp, modifier = Modifier.padding(top = 8.dp))
+    Group("Likes") {
+        if (likes.isEmpty()) Text("Nothing yet", color = White70, modifier = Modifier.padding(vertical = 14.dp))
+        else FlowRow(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            likes.forEach { Chip(it, Icons.Filled.Favorite, Heart) }
+        }
+    }
+    Group("Avoids") {
+        if (avoids.isEmpty()) Text("Nothing yet", color = White70, modifier = Modifier.padding(vertical = 14.dp))
+        else FlowRow(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            avoids.forEach { Chip(it, Icons.Filled.Close, White70) }
+        }
+    }
+    var confirm by remember { mutableStateOf(false) }
+    TextButton(onClick = { confirm = true }, modifier = Modifier.padding(top = 12.dp)) { Text("Forget everything it learned") }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Reset your taste?") },
+        text = { Text("Likes, avoids and look-alike memory will be cleared.") },
+        confirmButton = { TextButton(onClick = { Taste.reset(ctx); confirm = false; tick++; toast(ctx, "Taste reset") }) { Text("Reset") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
+    )
 }
