@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
         status.text = when {
             sp.getBoolean("busy", false) -> "Getting a wallpaper from Pinterest…"
             theme == null -> "No wallpaper yet. Check your internet and tap Next."
-            else -> "Today: $theme · Day ${sp.getInt("day", 1)}\n${sp.getString("curSize", "")} · changes after 12:00 AM"
+            else -> "Today: $theme · Day ${sp.getInt("day", 1)}\n${sp.getString("curSize", "")} · Ultra HD · changes after 12:00 AM"
         }
         val f = Engine.currentFile(this)
         if (f.exists()) {

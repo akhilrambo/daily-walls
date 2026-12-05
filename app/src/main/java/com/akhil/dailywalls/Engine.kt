@@ -35,10 +35,11 @@ object Engine {
     private const val TAG = "Engine"
     private val mutex = Mutex()
     private val suffixes = listOf(
-        "phone wallpaper", "iphone wallpaper", "mobile wallpaper hd", "phone wallpaper 4k", "android wallpaper"
+        "phone wallpaper 4k", "iphone wallpaper 4k", "4k mobile wallpaper", "phone wallpaper uhd", "8k phone wallpaper"
     )
-    private const val MIN_W = 1080
-    private const val MIN_H = 1920
+    // Ultra HD (4K) held upright: at least 2160 × 3840.
+    private const val MIN_W = 2160
+    private const val MIN_H = 3840
 
     fun currentFile(ctx: Context) = File(ctx.filesDir, "current.img")
     fun thumbFile(ctx: Context) = File(ctx.filesDir, "thumb.png")
@@ -133,7 +134,7 @@ object Engine {
         val mood = Taste.mood(ctx).words
         val raw = File(ctx.cacheDir, "raw.download")
         val (screenW, _) = screenSize(ctx)
-        for (attempt in 0 until 4) {
+        for (attempt in 0 until 7) {
             val q = listOf(theme.query, mood, suffixes.random()).filter { it.isNotBlank() }.joinToString(" ")
             val pins = Pinterest.search(q)
                 .filter { it.width >= MIN_W && it.height >= MIN_H && Orientation.phoneShaped(it.width, it.height) }
@@ -147,9 +148,9 @@ object Engine {
                 .sortedByDescending { it.second }
                 .map { it.first }
             Log.i(TAG, "query '$q' -> ${pins.size} usable pins")
-            for (p in pins.take(8)) {
+            for (p in pins.take(10)) {
                 if (!Pinterest.download(p.url, raw)) continue
-                val bmp = Security.sanitize(raw, dest, screenW) ?: continue
+                val bmp = Security.sanitize(raw, dest, maxOf(screenW, MIN_W)) ?: continue
                 if (!Orientation.phoneShaped(bmp.width, bmp.height) || Orientation.looksSideways(bmp)) {
                     Log.i(TAG, "skipped: not upright phone-shaped")
                     markUsed(ctx, p.url)
