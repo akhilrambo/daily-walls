@@ -2,6 +2,8 @@ package com.akhil.dailywalls
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.util.Log
 import java.io.File
 import java.net.HttpURLConnection
@@ -75,6 +77,20 @@ object Security {
         return false
     }
 
+    private fun applyExifRotation(f: File, b: Bitmap): Bitmap {
+        val deg = try {
+            when (ExifInterface(f.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90, ExifInterface.ORIENTATION_TRANSPOSE -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270, ExifInterface.ORIENTATION_TRANSVERSE -> 270f
+                else -> 0f
+            }
+        } catch (e: Exception) { 0f }
+        if (deg == 0f) return b
+        val m = Matrix().apply { postRotate(deg) }
+        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
+    }
+
     fun hasImageSignature(f: File): Boolean {
         val h = ByteArray(12)
         val n = f.inputStream().use { it.read(h) }
@@ -98,8 +114,10 @@ object Security {
             if (b.outWidth.toLong() * b.outHeight > MAX_PIXELS) return null
             var sample = 1
             while (b.outWidth / (sample * 2) >= targetW) sample *= 2
-            val bmp = BitmapFactory.decodeFile(raw.path, BitmapFactory.Options().apply { inSampleSize = sample })
+            val decoded = BitmapFactory.decodeFile(raw.path, BitmapFactory.Options().apply { inSampleSize = sample })
                 ?: return null
+            // Respect the photo's own rotation tag, so we judge it the way it's meant to be seen.
+            val bmp = applyExifRotation(raw, decoded)
             clean.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
             return bmp
         } catch (e: Throwable) {

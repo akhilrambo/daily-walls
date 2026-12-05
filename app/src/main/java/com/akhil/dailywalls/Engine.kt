@@ -35,7 +35,7 @@ object Engine {
     private const val TAG = "Engine"
     private val mutex = Mutex()
     private val suffixes = listOf(
-        "wallpaper 4k", "phone wallpaper hd", "wallpaper aesthetic", "iphone wallpaper", "wallpaper hd"
+        "phone wallpaper", "iphone wallpaper", "mobile wallpaper hd", "phone wallpaper 4k", "android wallpaper"
     )
     private const val MIN_W = 1080
     private const val MIN_H = 1920
@@ -95,6 +95,7 @@ object Engine {
             .putString("curSize", "${meta.width} × ${meta.height}")
             .putString("curText", meta.text)
             .putString("curSig", meta.sig)
+            .putBoolean("curLiked", false)
             .remove("nextIndex")
             .apply()
         WallWidget.refresh(ctx)
@@ -135,7 +136,8 @@ object Engine {
         for (attempt in 0 until 4) {
             val q = listOf(theme.query, mood, suffixes.random()).filter { it.isNotBlank() }.joinToString(" ")
             val pins = Pinterest.search(q)
-                .filter { it.width >= MIN_W && it.height >= MIN_H && it.height > it.width }
+                .filter { it.width >= MIN_W && it.height >= MIN_H && Orientation.phoneShaped(it.width, it.height) }
+                .filter { !Orientation.desktopText(it.text) }
                 .filter { Security.allowedImageUrl(it.url) }
                 .filter { !ContentFilter.blocked(it.text + " " + it.url) }
                 .filter { it.url !in used }
@@ -148,6 +150,11 @@ object Engine {
             for (p in pins.take(8)) {
                 if (!Pinterest.download(p.url, raw)) continue
                 val bmp = Security.sanitize(raw, dest, screenW) ?: continue
+                if (!Orientation.phoneShaped(bmp.width, bmp.height) || Orientation.looksSideways(bmp)) {
+                    Log.i(TAG, "skipped: not upright phone-shaped")
+                    markUsed(ctx, p.url)
+                    continue
+                }
                 val sig = Taste.signature(bmp)
                 markUsed(ctx, p.url)
                 if (Taste.looksDisliked(ctx, sig)) { Log.i(TAG, "skipped look-alike of a disliked one"); continue }

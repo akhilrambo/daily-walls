@@ -10,6 +10,7 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import android.widget.RemoteViews
 import android.widget.Toast
 import java.time.Duration
@@ -29,17 +30,48 @@ class WallWidget : AppWidgetProvider() {
         super.onReceive(ctx, intent)
         when (intent.action) {
             ACTION_NEXT -> {
-                Taste.react(ctx, like = false)
+                if (!Prefs.sp(ctx).getBoolean("curLiked", false)) Taste.react(ctx, like = false)
                 Prefs.sp(ctx).edit().putBoolean("busy", true).apply()
                 refresh(ctx)
                 Scheduler.runNow(ctx, "next")
             }
-            ACTION_SAVE -> {
-                Taste.react(ctx, like = true)
-                val ok = Gallery.save(ctx)
-                Toast.makeText(ctx, if (ok) "Liked · saved to Gallery" else "Nothing to save yet", Toast.LENGTH_SHORT).show()
-            }
+            ACTION_SAVE -> toggleLike(ctx)
         }
+    }
+
+    private fun toggleLike(ctx: Context) {
+        val sp = Prefs.sp(ctx)
+        if (sp.getString("curTheme", null) == null) {
+            Toast.makeText(ctx, "No wallpaper yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val nowLiked = !sp.getBoolean("curLiked", false)
+        sp.edit().putBoolean("curLiked", nowLiked).commit()
+
+        // Flip the heart straight away (pop animation), before any slow work.
+        val mgr = AppWidgetManager.getInstance(ctx)
+        val ids = mgr.getAppWidgetIds(ComponentName(ctx, WallWidget::class.java))
+        val quick = RemoteViews(ctx.packageName, R.layout.widget_wall)
+        quick.setDisplayedChild(R.id.save, if (nowLiked) 1 else 0)
+        mgr.partiallyUpdateAppWidget(ids, quick)
+
+        val pending = goAsync()
+        Thread {
+            var msg: String
+            try {
+                Taste.react(ctx, like = true, undo = !nowLiked)
+                msg = if (nowLiked) {
+                    if (Gallery.save(ctx)) "Liked · saved to Gallery" else "Liked"
+                } else "Like removed"
+            } catch (e: Exception) {
+                Log.e("WallWidget", "like failed", e)
+                msg = "Couldn't save: ${e.message}"
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                pending.finish()
+            }
+        }.start()
     }
 
     companion object {
@@ -81,6 +113,7 @@ class WallWidget : AppWidgetProvider() {
             if (thumb.exists()) BitmapFactory.decodeFile(thumb.path)?.let { v.setImageViewBitmap(R.id.thumb, it) }
             v.setInt(R.id.bg, "setColorFilter", sp.getInt("color", 0xFF3A3A40.toInt()))
             v.setOnClickPendingIntent(R.id.next, broadcast(ctx, ACTION_NEXT, 10))
+            v.setDisplayedChild(R.id.save, if (sp.getBoolean("curLiked", false)) 1 else 0)
             v.setOnClickPendingIntent(R.id.save, broadcast(ctx, ACTION_SAVE, 11))
             v.setOnClickPendingIntent(
                 R.id.root,

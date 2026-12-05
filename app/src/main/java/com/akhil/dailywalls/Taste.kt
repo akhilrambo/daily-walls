@@ -52,18 +52,19 @@ object Taste {
     fun themeWeight(ctx: Context, theme: String): Double = themes(ctx).optDouble(theme, 0.0)
 
     /** Like (+) or dislike (−) the wallpaper that's currently set. */
-    fun react(ctx: Context, like: Boolean) {
+    fun react(ctx: Context, like: Boolean, undo: Boolean = false) {
         val sp = Prefs.sp(ctx)
         val text = sp.getString("curText", "") ?: ""
         val theme = sp.getString("curTheme", null) ?: return
         val w = words(ctx)
-        val delta = if (like) 1.0 else -1.5
+        val sign = if (undo) -1.0 else 1.0
+        val delta = sign * (if (like) 1.0 else -1.5)
         for (t in tokens(text)) w.put(t, (w.optDouble(t, 0.0) + delta).coerceIn(-12.0, 12.0))
         val th = themes(ctx)
-        th.put(theme, (th.optDouble(theme, 0.0) + if (like) 1.0 else -0.7).coerceIn(-8.0, 8.0))
+        th.put(theme, (th.optDouble(theme, 0.0) + sign * (if (like) 1.0 else -0.7)).coerceIn(-8.0, 8.0))
         val edit = sp.edit().putString("tasteWords", w.toString()).putString("tasteThemes", th.toString())
         val sig = sp.getString("curSig", null)
-        if (!like && sig != null) {
+        if (!like && !undo && sig != null) {
             val arr = JSONArray(sp.getString("dislikedSigs", "[]"))
             arr.put(sig)
             val trimmed = JSONArray()

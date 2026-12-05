@@ -59,15 +59,31 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <ImageButton
+        <ViewFlipper
             android:id="@+id/save"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="@drawable/circle_glass"
             android:contentDescription="@string/save"
-            android:padding="9dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_heart" />
+            android:inAnimation="@anim/heart_pop_in"
+            android:outAnimation="@anim/heart_pop_out">
+
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_heart" />
+
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_heart_filled" />
+        </ViewFlipper>
 
         <ImageButton
             android:id="@+id/next"
