@@ -20,6 +20,7 @@ class WallWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
         render(ctx, mgr, ids)
         Scheduler.ensure(ctx)
+        Daily.checkAsync(this, ctx)
     }
 
     override fun onEnabled(ctx: Context) {

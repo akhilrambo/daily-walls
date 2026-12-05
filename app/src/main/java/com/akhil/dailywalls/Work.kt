@@ -16,6 +16,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -34,6 +35,7 @@ class ChangeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             if (mode == "next") {
                 Engine.change(ctx)
             } else if (sp.getString("lastDate", null) != LocalDate.now().toString()) {
+                if (mode == "check" && Engine.poolCount(ctx) == 0 && !online(ctx)) return Result.success()
                 val ok = Engine.change(ctx)
                 if (!ok && mode == "auto" && runAttemptCount < 5) return Result.retry()
             }
@@ -47,16 +49,24 @@ class ChangeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     }
 }
 
+private fun online(ctx: Context): Boolean {
+    val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+    return cm.getNetworkCapabilities(cm.activeNetwork)
+        ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+}
+
 object Scheduler {
     private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     fun ensure(ctx: Context) {
+        // Safety net: every hour, change it if the day has turned and it hasn't happened yet.
+        // No network needed when a ready wallpaper is waiting.
         val hourly = PeriodicWorkRequestBuilder<ChangeWorker>(1, TimeUnit.HOURS)
             .setInputData(workDataOf("mode" to "check"))
-            .setConstraints(online)
             .build()
         WorkManager.getInstance(ctx)
-            .enqueueUniquePeriodicWork("hourly", ExistingPeriodicWorkPolicy.KEEP, hourly)
+            .enqueueUniquePeriodicWork("hourly2", ExistingPeriodicWorkPolicy.KEEP, hourly)
+        WorkManager.getInstance(ctx).cancelUniqueWork("hourly")
         scheduleMidnight(ctx)
     }
 
@@ -66,9 +76,11 @@ object Scheduler {
             ctx, 1, Intent(ctx, MidnightReceiver::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val at = LocalDate.now().plusDays(1).atTime(0, 1)
+        // Fire right after midnight, exactly, even when the phone is idle.
+        val at = LocalDate.now().plusDays(1).atTime(0, 0, 20)
             .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        if (am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
 
     fun refill(ctx: Context) {
@@ -88,16 +100,39 @@ object Scheduler {
     }
 }
 
+object Daily {
+    fun isNewDay(ctx: Context): Boolean =
+        Prefs.sp(ctx).getString("lastDate", null) != LocalDate.now().toString()
+
+    /** Changes the wallpaper now if the day has turned, using a ready wallpaper (no internet needed). Blocking. */
+    fun changeNowIfNewDay(ctx: Context): Boolean {
+        if (!isNewDay(ctx)) return true
+        val ok = Engine.poolCount(ctx) > 0 && runBlocking { Engine.change(ctx) }
+        if (!ok && isNewDay(ctx)) Scheduler.runNow(ctx, "auto")
+        Scheduler.refill(ctx)
+        return ok
+    }
+
+    /** For broadcast receivers: does the check in the background and keeps the receiver alive meanwhile. */
+    fun checkAsync(receiver: BroadcastReceiver, ctx: Context) {
+        if (!isNewDay(ctx)) return
+        val pending = receiver.goAsync()
+        Thread {
+            try { changeNowIfNewDay(ctx.applicationContext) } catch (_: Exception) { } finally { pending.finish() }
+        }.start()
+    }
+}
+
 class MidnightReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        Scheduler.runNow(ctx, "auto")
         Scheduler.scheduleMidnight(ctx)
+        Daily.checkAsync(this, ctx)
     }
 }
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Scheduler.ensure(ctx)
-        Scheduler.runNow(ctx, "auto")
+        Daily.checkAsync(this, ctx)
     }
 }

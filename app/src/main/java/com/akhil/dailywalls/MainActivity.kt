@@ -111,9 +111,16 @@ class MainActivity : ComponentActivity() {
         Scheduler.ensure(this)
         History.cleanup(this)
         val sp = Prefs.sp(this)
-        if (sp.getString("lastDate", null) == null && !sp.getBoolean("busy", false)) {
+        // Opening the app also catches up if midnight's change hasn't happened yet.
+        if (Daily.isNewDay(this)) {
             sp.edit().putBoolean("busy", true).apply()
-            Scheduler.runNow(this, "auto")
+            val app = applicationContext
+            Thread {
+                try { Daily.changeNowIfNewDay(app) } finally {
+                    if (!Daily.isNewDay(app) || Engine.poolCount(app) > 0) sp.edit().putBoolean("busy", false).apply()
+                    WallWidget.refresh(app)
+                }
+            }.start()
         }
         if (Engine.poolCount(this) < 3) Scheduler.refill(this)
         if (Build.VERSION.SDK_INT >= 33 &&
