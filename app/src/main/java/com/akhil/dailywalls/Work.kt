@@ -68,6 +68,20 @@ object Scheduler {
             .enqueueUniquePeriodicWork("hourly2", ExistingPeriodicWorkPolicy.KEEP, hourly)
         WorkManager.getInstance(ctx).cancelUniqueWork("hourly")
         scheduleMidnight(ctx)
+        scheduleTicks(ctx)
+    }
+
+    /** Redraws the widget every 15 minutes (countdown ring), only while the phone is awake. */
+    fun scheduleTicks(ctx: Context) {
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        val pi = PendingIntent.getBroadcast(
+            ctx, 2, Intent(ctx, TickReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        am.setInexactRepeating(
+            AlarmManager.ELAPSED_REALTIME, android.os.SystemClock.elapsedRealtime() + AlarmManager.INTERVAL_FIFTEEN_MINUTES,
+            AlarmManager.INTERVAL_FIFTEEN_MINUTES, pi
+        )
     }
 
     fun scheduleMidnight(ctx: Context) {
@@ -133,6 +147,13 @@ class MidnightReceiver : BroadcastReceiver() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Scheduler.ensure(ctx)
+        Daily.checkAsync(this, ctx)
+    }
+}
+
+class TickReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        WallWidget.refresh(ctx)
         Daily.checkAsync(this, ctx)
     }
 }

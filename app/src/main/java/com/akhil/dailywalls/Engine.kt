@@ -144,6 +144,7 @@ object Engine {
             .putString("curText", meta.text)
             .putString("curSig", meta.sig)
             .putBoolean("curLiked", false)
+            .putBoolean("coverFlipped", false)
             .apply()
         History.add(ctx, currentFile(ctx), meta.theme, meta.url)
         WallWidget.refresh(ctx)
@@ -284,8 +285,18 @@ object Engine {
         // Widget thumbnail + colour taken from the wallpaper.
         val thumb = rounded(Bitmap.createScaledBitmap(out, 108, 168, true), 18f)
         thumbFile(ctx).outputStream().use { thumb.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        Prefs.sp(ctx).edit().putInt("color", pillColor(out)).apply()
+        RecordArt.saveCoverSource(ctx, out)
+        Prefs.sp(ctx).edit().putInt("color", pillColor(out)).putInt("glassTint", glassTint(out)).apply()
         return true
+    }
+
+    /** How much to darken the widget glass: more for bright wallpapers so white text stays readable. */
+    private fun glassTint(b: Bitmap): Int {
+        val s = Bitmap.createScaledBitmap(b, 16, 32, true)
+        var sum = 0.0
+        for (y in 0 until 32) for (x in 0 until 16) sum += ColorUtils.calculateLuminance(s.getPixel(x, y))
+        val lum = sum / (16 * 32)
+        return (30 + (lum - 0.3) * 260).toInt().coerceIn(30, 120)
     }
 
     private fun pillColor(b: Bitmap): Int {

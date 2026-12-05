@@ -579,6 +579,21 @@ private fun AppSection(t: Int) {
             }
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 6.dp))
+        var spin by remember { mutableStateOf(sp.getBoolean("spin", true)) }
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Refresh, null, tint = White70, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Spinning record", fontSize = 15.sp, color = Color.White)
+                Text("Turn off to save a little battery", fontSize = 12.sp, color = White70)
+            }
+            Switch(checked = spin, onCheckedChange = {
+                spin = it
+                sp.edit().putBoolean("spin", it).apply()
+                WallWidget.refresh(ctx)
+            })
+        }
+        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 6.dp))
         SettingRow(
             icon = Icons.Filled.Info, iconTint = White70, title = "Widget",
             subtitle = "Long-press your Spotify widget → Create stack → add \"Daily Walls\" and \"Daily Walls · blank\"."

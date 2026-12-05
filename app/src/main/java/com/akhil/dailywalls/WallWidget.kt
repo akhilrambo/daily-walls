@@ -39,6 +39,16 @@ class WallWidget : AppWidgetProvider() {
                 } else nextWork(ctx)
             }
             ACTION_SAVE -> toggleLike(ctx)
+            ACTION_FLIP -> {
+                val sp = Prefs.sp(ctx)
+                val flipped = !sp.getBoolean("coverFlipped", false)
+                sp.edit().putBoolean("coverFlipped", flipped).apply()
+                val mgr = AppWidgetManager.getInstance(ctx)
+                val ids = mgr.getAppWidgetIds(ComponentName(ctx, WallWidget::class.java))
+                val q = RemoteViews(ctx.packageName, R.layout.widget_wall)
+                q.setDisplayedChild(R.id.coverFlip, if (flipped) 1 else 0)
+                mgr.partiallyUpdateAppWidget(ids, q)
+            }
         }
     }
 
@@ -61,6 +71,7 @@ class WallWidget : AppWidgetProvider() {
         val pending = goAsync()
         Thread {
             val msg = likeWork(ctx, nowLiked)
+            refresh(ctx)
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                 pending.finish()
@@ -104,6 +115,7 @@ class WallWidget : AppWidgetProvider() {
 
         const val ACTION_NEXT = "com.akhil.dailywalls.NEXT"
         const val ACTION_SAVE = "com.akhil.dailywalls.SAVE"
+        const val ACTION_FLIP = "com.akhil.dailywalls.FLIP"
 
         fun refresh(ctx: Context) {
             val mgr = AppWidgetManager.getInstance(ctx)
@@ -123,24 +135,52 @@ class WallWidget : AppWidgetProvider() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
+        private fun minutesLeft(): Long {
+            val now = LocalDateTime.now()
+            return Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay()).toMinutes()
+        }
+
+        private fun frame(ctx: Context, bmp: android.graphics.Bitmap): RemoteViews =
+            RemoteViews(ctx.packageName, R.layout.widget_frame).apply { setImageViewBitmap(R.id.frame, bmp) }
+
         fun render(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
             val sp = Prefs.sp(ctx)
             val v = RemoteViews(ctx.packageName, R.layout.widget_wall)
             val theme = sp.getString("curTheme", null)
-            v.setTextViewText(R.id.title, theme ?: "Daily wallpaper")
+            val liked = sp.getBoolean("curLiked", false)
             v.setTextViewText(
-                R.id.subtitle,
+                R.id.title,
                 when {
                     sp.getBoolean("busy", false) -> "Getting the next one…"
                     theme == null -> "Tap next to start"
-                    else -> "Day ${sp.getInt("day", 1)} · new one in ${timeLeft()}"
+                    else -> theme
                 }
             )
-            val thumb = Engine.thumbFile(ctx)
-            if (thumb.exists()) BitmapFactory.decodeFile(thumb.path)?.let { v.setImageViewBitmap(R.id.thumb, it) }
-            v.setInt(R.id.bg, "setColorFilter", sp.getInt("color", 0xFF3A3A40.toInt()))
+
+            val src = RecordArt.loadSource(ctx)
+            val mins = minutesLeft()
+
+            // Sleeve: front (pulses gold in the last hour) and back ("Up next").
+            val front = RemoteViews(ctx.packageName, R.layout.widget_cover_front)
+            front.removeAllViews(R.id.frontFlip)
+            front.addView(R.id.frontFlip, frame(ctx, RecordArt.coverFront(src, mins, liked, false)))
+            if (mins < 60) front.addView(R.id.frontFlip, frame(ctx, RecordArt.coverFront(src, mins, liked, true)))
+            v.removeAllViews(R.id.coverFlip)
+            v.addView(R.id.coverFlip, front)
+            v.addView(R.id.coverFlip, frame(ctx, RecordArt.coverBack(Engine.upNext(ctx) ?: "Surprise")))
+            v.setDisplayedChild(R.id.coverFlip, if (sp.getBoolean("coverFlipped", false)) 1 else 0)
+            v.setOnClickPendingIntent(R.id.coverFlip, broadcast(ctx, ACTION_FLIP, 13))
+
+            // Record: a flipbook of frames makes it spin (only while the home screen is showing).
+            v.removeAllViews(R.id.recFlip)
+            val spin = sp.getBoolean("spin", true)
+            RecordArt.discFrames(src, if (spin) RecordArt.FRAMES else 1).forEach { v.addView(R.id.recFlip, frame(ctx, it)) }
+
+            // Glass: a touch darker on bright wallpapers.
+            v.setInt(R.id.tint, "setImageAlpha", sp.getInt("glassTint", 40))
+
             v.setOnClickPendingIntent(R.id.next, broadcast(ctx, ACTION_NEXT, 10))
-            v.setDisplayedChild(R.id.save, if (sp.getBoolean("curLiked", false)) 1 else 0)
+            v.setDisplayedChild(R.id.save, if (liked) 1 else 0)
             v.setOnClickPendingIntent(R.id.save, broadcast(ctx, ACTION_SAVE, 11))
             v.setOnClickPendingIntent(
                 R.id.root,
