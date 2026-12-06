@@ -31,12 +31,23 @@ class WallWidget : AppWidgetProvider() {
         super.onReceive(ctx, intent)
         when (intent.action) {
             ACTION_NEXT -> {
-                if (Engine.poolCount(ctx) > 0) {
-                    val pending = goAsync()
-                    Thread {
-                        try { nextNow(ctx) } finally { pending.finish() }
-                    }.start()
-                } else nextWork(ctx)
+                val sp = Prefs.sp(ctx)
+                sp.edit().putLong("nextTapAt", System.currentTimeMillis()).putString("nextResult", "Tap received").apply()
+                Toast.makeText(ctx, "Changing wallpaper…", Toast.LENGTH_SHORT).show()
+                val pending = goAsync()
+                Thread {
+                    try {
+                        val r = if (Engine.poolCount(ctx) > 0) nextNow(ctx) else { nextWork(ctx); "Searching Pinterest (nothing was ready)" }
+                        sp.edit().putString("nextResult", r).apply()
+                    } catch (t: Throwable) {
+                        Log.e("WallWidget", "next failed", t)
+                        sp.edit().putString("nextResult", "Error: ${t.javaClass.simpleName} ${t.message ?: ""}".take(140)).apply()
+                        Prefs.setBusy(ctx, false)
+                        Scheduler.runNow(ctx, "next")
+                    } finally {
+                        pending.finish()
+                    }
+                }.start()
             }
             ACTION_SAVE -> toggleLike(ctx)
             ACTION_FLIP -> {
@@ -91,21 +102,25 @@ class WallWidget : AppWidgetProvider() {
         }
 
         /** Instant Next using a ready wallpaper. Call off the main thread. */
-        fun nextNow(ctx: Context) {
+        /** Instant Next using a ready wallpaper. Call off the main thread. Returns what happened, in plain words. */
+        fun nextNow(ctx: Context): String {
             val sp = Prefs.sp(ctx)
-            if (!sp.getBoolean("curLiked", false)) Taste.react(ctx, like = false)
+            if (!sp.getBoolean("curLiked", false)) runCatching { Taste.react(ctx, like = false) }
             Prefs.setBusy(ctx, true)
             refresh(ctx)
+            var result: String
             try {
                 val ok = kotlinx.coroutines.runBlocking { Engine.change(ctx) }
+                result = if (ok) "Changed to ${sp.getString("curTheme", "")}" else (sp.getString("fetchLog", null) ?: "Couldn't get a new wallpaper")
                 if (!ok) android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    Toast.makeText(ctx, sp.getString("fetchLog", null) ?: "Couldn't get a new wallpaper", Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, result, Toast.LENGTH_LONG).show()
                 }
             } finally {
                 Prefs.setBusy(ctx, false)
                 refresh(ctx)
                 Scheduler.refill(ctx)
             }
+            return result
         }
 
         /** Next button: counts as "don't like" unless you hearted it. */
@@ -121,9 +136,14 @@ class WallWidget : AppWidgetProvider() {
         const val ACTION_FLIP = "com.akhil.dailywalls.FLIP"
 
         fun refresh(ctx: Context) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, WallWidget::class.java))
-            if (ids.isNotEmpty()) render(ctx, mgr, ids)
+            try {
+                val mgr = AppWidgetManager.getInstance(ctx)
+                val ids = mgr.getAppWidgetIds(ComponentName(ctx, WallWidget::class.java))
+                if (ids.isNotEmpty()) render(ctx, mgr, ids)
+            } catch (t: Throwable) {
+                Log.e("WallWidget", "draw failed", t)
+                Prefs.sp(ctx).edit().putString("drawError", "${t.javaClass.simpleName} ${t.message ?: ""}".take(140)).apply()
+            }
         }
 
         private fun timeLeft(): String {

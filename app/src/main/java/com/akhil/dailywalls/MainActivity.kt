@@ -737,6 +737,16 @@ private fun SettingsScreen(onBack: () -> Unit, open: (String) -> Unit) {
             Item("Last search", (log ?: "No searches yet") + ago)
             Divider()
             Item("Search again now", "Fills up the ready wallpapers", onClick = { Scheduler.refill(ctx); toast(ctx, "Searching Pinterest…") }) { Arrow() }
+            Divider()
+            val tapAt = remember(t) { sp.getLong("nextTapAt", 0) }
+            val tapRes = remember(t) { sp.getString("nextResult", null) }
+            val drawErr = remember(t) { sp.getString("drawError", null) }
+            Item(
+                "Last widget Next tap",
+                (if (tapAt == 0L) "No taps received from the widget yet"
+                else (tapRes ?: "") + " · " + android.text.format.DateUtils.getRelativeTimeSpanString(tapAt)) +
+                    (if (drawErr != null) "\nWidget draw problem: $drawErr" else "")
+            )
         }
 
         // App
