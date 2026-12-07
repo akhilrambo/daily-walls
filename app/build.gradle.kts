@@ -12,6 +12,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        ndk { abiFilters += listOf("arm64-v8a") }
         applicationId = "com.akhil.dailywalls"
         minSdk = 31
         targetSdk = 35
