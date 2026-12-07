@@ -110,7 +110,19 @@ object Engine {
         }
     }
 
+    private const val CHECK_VERSION = 2
+
+    /** Throws away ready wallpapers that were checked by an older, weaker sideways test. */
+    private fun dropOldPool(ctx: Context) {
+        val sp = Prefs.sp(ctx)
+        if (sp.getInt("poolCheck", 1) < CHECK_VERSION) {
+            clearPool(ctx)
+            sp.edit().putInt("poolCheck", CHECK_VERSION).commit()
+        }
+    }
+
     private fun doChange(ctx: Context): Boolean {
+        dropOldPool(ctx)
         val sp = Prefs.sp(ctx)
         val themes = Themes.load(ctx)
 
@@ -159,6 +171,7 @@ object Engine {
 
     /** Tops the pool up to [POOL_SIZE] ready wallpapers, continuing the theme order. */
     suspend fun refill(ctx: Context) = refillMutex.withLock {
+        dropOldPool(ctx.applicationContext)
         withContext(Dispatchers.IO) {
             val app = ctx.applicationContext
             val themes = Themes.load(app)
@@ -246,8 +259,10 @@ object Engine {
                     tried++
                     if (!Pinterest.download(p.url, raw)) { failed++; continue }
                     val bmp = Security.sanitize(raw, dest, maxOf(screenW, minW)) ?: run { failed++; null } ?: continue
-                    if (!Orientation.phoneShaped(bmp.width, bmp.height) || Orientation.looksSideways(bmp)) {
-                        sideways++; markUsed(ctx, p.url); continue
+                    if (!Orientation.phoneShaped(bmp.width, bmp.height) || Orientation.looksSideways(bmp) || Upright.sideways(bmp)) {
+                        sideways++; markUsed(ctx, p.url)
+                        Log.i(TAG, "rejected sideways ${Upright.lastReason}: ${p.url}")
+                        continue
                     }
                     val sig = Taste.signature(bmp)
                     markUsed(ctx, p.url)
