@@ -46,7 +46,7 @@ object Taste {
         val w = words(ctx)
         val t = tokens(text)
         if (t.isEmpty()) return 0.0
-        return t.sumOf { w.optDouble(it, 0.0).coerceIn(-6.0, 6.0) } / sqrt(t.size.toDouble())
+        return t.sumOf { w.optDouble(it, 0.0).coerceIn(-4.0, 6.0) } / sqrt(t.size.toDouble())
     }
 
     fun themeWeight(ctx: Context, theme: String): Double = themes(ctx).optDouble(theme, 0.0)
@@ -58,20 +58,40 @@ object Taste {
         val theme = sp.getString("curTheme", null) ?: return
         val w = words(ctx)
         val sign = if (undo) -1.0 else 1.0
-        val delta = sign * (if (like) 1.0 else -1.5)
-        for (t in tokens(text)) w.put(t, (w.optDouble(t, 0.0) + delta).coerceIn(-12.0, 12.0))
+        // A skip is a gentle hint, a heart is a strong one. Words from the theme's own search
+        // are never punished, otherwise skipping a few anime walls would block all anime.
+        val delta = sign * (if (like) 1.0 else -0.4)
+        val themeWords = Themes.load(ctx).firstOrNull { it.name == theme }?.let { tokens(it.name + " " + it.query) } ?: emptySet()
+        for (t in tokens(text) - themeWords) w.put(t, (w.optDouble(t, 0.0) + delta).coerceIn(-4.0, 8.0))
         val th = themes(ctx)
-        th.put(theme, (th.optDouble(theme, 0.0) + sign * (if (like) 1.0 else -0.7)).coerceIn(-8.0, 8.0))
+        th.put(theme, (th.optDouble(theme, 0.0) + sign * (if (like) 1.0 else -0.25)).coerceIn(-3.0, 6.0))
         val edit = sp.edit().putString("tasteWords", w.toString()).putString("tasteThemes", th.toString())
         val sig = sp.getString("curSig", null)
         if (!like && !undo && sig != null) {
             val arr = JSONArray(sp.getString("dislikedSigs", "[]"))
             arr.put(sig)
             val trimmed = JSONArray()
-            for (i in maxOf(0, arr.length() - 80) until arr.length()) trimmed.put(arr.getString(i))
+            for (i in maxOf(0, arr.length() - 30) until arr.length()) trimmed.put(arr.getString(i))
             edit.putString("dislikedSigs", trimmed.toString())
         }
         edit.apply()
+    }
+
+    /** One-time fix: earlier builds punished skips far too hard and could block whole themes. */
+    fun softenOldScores(ctx: Context) {
+        val sp = Prefs.sp(ctx)
+        if (sp.getInt("tasteFix", 0) >= 1) return
+        val w = words(ctx)
+        val out = JSONObject()
+        for (k in w.keys()) {
+            val v = w.optDouble(k, 0.0)
+            out.put(k, if (v < 0) (v * 0.25).coerceAtLeast(-2.0) else v.coerceAtMost(8.0))
+        }
+        val th = themes(ctx)
+        val outTh = JSONObject()
+        for (k in th.keys()) outTh.put(k, th.optDouble(k, 0.0).coerceIn(-1.0, 6.0))
+        sp.edit().putString("tasteWords", out.toString()).putString("tasteThemes", outTh.toString())
+            .putString("dislikedSigs", "[]").putInt("tasteFix", 1).apply()
     }
 
     fun reset(ctx: Context) {
@@ -125,7 +145,7 @@ object Taste {
     /** True if this looks very close to something you said you don't like. */
     fun looksDisliked(ctx: Context, sig: String): Boolean {
         val arr = JSONArray(Prefs.sp(ctx).getString("dislikedSigs", "[]"))
-        for (i in 0 until arr.length()) if (distance(sig, arr.getString(i)) < 22.0) return true
+        for (i in 0 until arr.length()) if (distance(sig, arr.getString(i)) < 14.0) return true
         return false
     }
 }

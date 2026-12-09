@@ -114,6 +114,7 @@ object Engine {
 
     /** Throws away ready wallpapers that were checked by an older, weaker sideways test. */
     private fun dropOldPool(ctx: Context) {
+        Taste.softenOldScores(ctx)
         val sp = Prefs.sp(ctx)
         if (sp.getInt("poolCheck", 1) < CHECK_VERSION) {
             clearPool(ctx)
@@ -234,7 +235,7 @@ object Engine {
         val (minW, minH) = minSize(ctx)
         val raw = File.createTempFile("raw", ".download", ctx.cacheDir)
         val (screenW, _) = screenSize(ctx)
-        var found = 0; var bigEnough = 0; var phoneShaped = 0; var tried = 0; var sideways = 0; var failed = 0
+        var found = 0; var bigEnough = 0; var phoneShaped = 0; var tried = 0; var sideways = 0; var failed = 0; var byText = 0; var byFace = 0; var disliked = 0
         var err: String? = null
         try {
             for (attempt in 0 until 7) {
@@ -251,22 +252,24 @@ object Engine {
                     .filter { Security.allowedImageUrl(it.url) }
                     .filter { !ContentFilter.blocked(it.text + " " + it.url) }
                     .filter { it.url !in used }
+                    // Taste only changes the order; it never empties the list.
                     .map { it to Taste.score(ctx, it.text) + Random.nextDouble(0.0, 1.5) }
-                    .filter { it.second > -2.0 }
                     .sortedByDescending { it.second }
                     .map { it.first }
                 for (p in pins.take(10)) {
                     tried++
                     if (!Pinterest.download(p.url, raw)) { failed++; continue }
                     val bmp = Security.sanitize(raw, dest, maxOf(screenW, minW)) ?: run { failed++; null } ?: continue
-                    if (!Orientation.phoneShaped(bmp.width, bmp.height) || Orientation.looksSideways(bmp) || Upright.sideways(bmp)) {
-                        sideways++; markUsed(ctx, p.url)
+                    val shapeBad = !Orientation.phoneShaped(bmp.width, bmp.height) || Orientation.looksSideways(bmp)
+                    if (shapeBad || Upright.sideways(bmp)) {
+                        if (shapeBad) sideways++ else if (Upright.lastReason == "faces") byFace++ else byText++
+                        markUsed(ctx, p.url)
                         Log.i(TAG, "rejected sideways ${Upright.lastReason}: ${p.url}")
                         continue
                     }
                     val sig = Taste.signature(bmp)
                     markUsed(ctx, p.url)
-                    if (Taste.looksDisliked(ctx, sig)) continue
+                    if (Taste.looksDisliked(ctx, sig)) { disliked++; continue }
                     report(ctx, "OK · ${theme.name}: ${p.width}×${p.height}")
                     return Meta(theme.name, p.url, p.width, p.height, p.text, sig)
                 }
@@ -280,7 +283,7 @@ object Engine {
             found == 0 -> "Pinterest returned no results for ${theme.name}"
             bigEnough == 0 -> "${theme.name}: $found pins found, none $q or bigger"
             phoneShaped == 0 -> "${theme.name}: $bigEnough $q pins, none phone-shaped"
-            else -> "${theme.name}: $phoneShaped good pins, $failed failed to download, $sideways were sideways"
+            else -> "${theme.name}: tried $tried · $failed failed · sideways: $sideways shape, $byText text, $byFace faces · $disliked look like ones you skipped"
         })
         return null
     }

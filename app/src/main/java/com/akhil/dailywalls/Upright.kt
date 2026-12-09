@@ -22,11 +22,11 @@ object Upright {
         FaceDetection.getClient(
             FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                .setMinFaceSize(0.08f)
+                .setMinFaceSize(0.15f)
                 .build()
         )
     }
-    private val word = Regex("[A-Za-z]{3,}")
+    private val word = Regex("[A-Za-z]{4,}")
 
     var lastReason = ""
         private set
@@ -34,19 +34,21 @@ object Upright {
     /** Must be called off the main thread. */
     fun sideways(src: Bitmap): Boolean {
         lastReason = ""
+        val started = System.currentTimeMillis()
         return try {
             val b = small(src)
+            // Text: only trust clear, real-looking words (at least 2 words, 8+ letters)
+            // that read far better turned than upright.
             val up = readWords(b, 0)
-            val cw = readWords(b, 90)
-            val ccw = readWords(b, 270)
-            val turned = maxOf(cw, ccw)
-            if (turned >= 5 && turned > up * 2) {
-                lastReason = "text runs sideways"; return true
+            val turned = maxOf(readWords(b, 90), readWords(b, 270))
+            if (turned.second >= 2 && turned.first >= 8 && turned.first >= up.first * 3 + 4) {
+                lastReason = "text"; return true
             }
-            val fUp = countFaces(b, 0)
-            if (fUp == 0) {
-                val fTurned = maxOf(countFaces(b, 90), countFaces(b, 270))
-                if (fTurned > 0) { lastReason = "faces are sideways"; return true }
+            if (System.currentTimeMillis() - started > 6000) return false
+            // Faces: a clear face only when turned, none upright.
+            if (countFaces(b, 0) == 0) {
+                val f = maxOf(countFaces(b, 90), countFaces(b, 270))
+                if (f > 0) { lastReason = "faces"; return true }
             }
             false
         } catch (e: Throwable) {
@@ -55,19 +57,21 @@ object Upright {
     }
 
     private fun small(b: Bitmap): Bitmap {
-        val max = 1280
+        val max = 1024
         val s = max.toFloat() / maxOf(b.width, b.height)
         return if (s >= 1f) b else Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true)
     }
 
-    /** Letters in real-looking words when the picture is turned by [deg]. */
-    private fun readWords(b: Bitmap, deg: Int): Int {
-        val r = Tasks.await(text.process(InputImage.fromBitmap(b, deg)), 8, TimeUnit.SECONDS)
-        return r.textBlocks.flatMap { it.lines }.flatMap { it.elements }
+    /** (letters, words) of clear, real-looking words when the picture is turned by [deg]. */
+    private fun readWords(b: Bitmap, deg: Int): Pair<Int, Int> {
+        val r = Tasks.await(text.process(InputImage.fromBitmap(b, deg)), 4, TimeUnit.SECONDS)
+        val good = r.textBlocks.flatMap { it.lines }
+            .filter { (it.confidence) >= 0.7f }
+            .flatMap { it.elements }
             .filter { word.matches(it.text) }
-            .sumOf { it.text.length }
+        return good.sumOf { it.text.length } to good.size
     }
 
     private fun countFaces(b: Bitmap, deg: Int): Int =
-        Tasks.await(faces.process(InputImage.fromBitmap(b, deg)), 8, TimeUnit.SECONDS).size
+        Tasks.await(faces.process(InputImage.fromBitmap(b, deg)), 4, TimeUnit.SECONDS).size
 }
