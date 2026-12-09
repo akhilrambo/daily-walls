@@ -40,7 +40,7 @@ object Upright {
             // Text: only trust clear, real-looking words (at least 2 words, 8+ letters)
             // that read far better turned than upright.
             val up = readWords(b, 0)
-            val turned = maxOf(readWords(b, 90), readWords(b, 270))
+            val turned = listOf(readWords(b, 90), readWords(b, 270)).maxBy { it.first }
             if (turned.second >= 2 && turned.first >= 8 && turned.first >= up.first * 3 + 4) {
                 lastReason = "text"; return true
             }
