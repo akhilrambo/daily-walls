@@ -34,6 +34,7 @@ class WallWidget : AppWidgetProvider() {
                 val sp = Prefs.sp(ctx)
                 sp.edit().putLong("nextTapAt", System.currentTimeMillis()).putString("nextResult", "Tap received").apply()
                 Toast.makeText(ctx, "Changing wallpaper…", Toast.LENGTH_SHORT).show()
+                if (NextService.start(ctx, NextService.NEXT)) { refresh(ctx); return }
                 val pending = goAsync()
                 Thread {
                     try {
@@ -103,7 +104,7 @@ class WallWidget : AppWidgetProvider() {
 
         /** Instant Next using a ready wallpaper. Call off the main thread. */
         /** Instant Next using a ready wallpaper. Call off the main thread. Returns what happened, in plain words. */
-        fun nextNow(ctx: Context): String {
+        fun nextNow(ctx: Context, refillAfter: Boolean = true): String {
             val sp = Prefs.sp(ctx)
             if (!sp.getBoolean("curLiked", false)) runCatching { Taste.react(ctx, like = false) }
             Prefs.setBusy(ctx, true)
@@ -118,7 +119,7 @@ class WallWidget : AppWidgetProvider() {
             } finally {
                 Prefs.setBusy(ctx, false)
                 refresh(ctx)
-                Scheduler.refill(ctx)
+                if (refillAfter) Scheduler.refill(ctx)
             }
             return result
         }
@@ -208,7 +209,7 @@ class WallWidget : AppWidgetProvider() {
             // Glass: a touch darker on bright wallpapers.
             v.setInt(R.id.tint, "setImageAlpha", sp.getInt("glassTint", 40))
 
-            v.setOnClickPendingIntent(R.id.next, broadcast(ctx, ACTION_NEXT, 10))
+            v.setOnClickPendingIntent(R.id.next, NextService.pending(ctx))
             v.setDisplayedChild(R.id.save, if (liked) 1 else 0)
             v.setOnClickPendingIntent(R.id.save, broadcast(ctx, ACTION_SAVE, 11))
             v.setOnClickPendingIntent(

@@ -140,7 +140,8 @@ object Daily {
 class MidnightReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Scheduler.scheduleMidnight(ctx)
-        Daily.checkAsync(this, ctx)
+        // An exact alarm may start a visible task, which Samsung won't put to sleep.
+        if (!NextService.start(ctx, NextService.AUTO)) Daily.checkAsync(this, ctx)
     }
 }
 

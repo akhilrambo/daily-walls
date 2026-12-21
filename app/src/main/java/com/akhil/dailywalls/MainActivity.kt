@@ -131,7 +131,9 @@ class MainActivity : ComponentActivity() {
                 }
             }.start()
         }
-        if (Engine.poolCount(this) < 3) Scheduler.refill(this)
+        if (Engine.poolCount(this) < 3 && !NextService.start(this, NextService.FILL)) Scheduler.refill(this)
+        // Redraw the widget so its Next button uses the new, sleep-proof path.
+        WallWidget.refresh(this)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
