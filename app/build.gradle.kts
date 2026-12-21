@@ -12,7 +12,6 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        ndk { abiFilters += listOf("arm64-v8a") }
         applicationId = "com.akhil.dailywalls"
         minSdk = 31
         targetSdk = 35
@@ -33,6 +32,7 @@ android {
 
     buildTypes {
         release {
+            ndk { abiFilters += listOf("arm64-v8a") }
             isMinifyEnabled = false
             signingConfig = if (keystorePath != null) signingConfigs.getByName("release")
             else signingConfigs.getByName("debug")
