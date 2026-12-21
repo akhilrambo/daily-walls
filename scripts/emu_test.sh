@@ -22,6 +22,8 @@ echo "===== TAP NEXT 3 (rapid x3)"
 for i in 1 2 3; do adb shell am start-foreground-service -n $P/.NextService -a $P.svc.NEXT; sleep 2; done
 sleep 60
 prefs "after rapid next"
+echo "===== 8 MORE NEXT TAPS"
+for i in 1 2 3 4 5 6 7 8; do adb shell am start-foreground-service -n $P/.NextService -a $P.svc.NEXT; sleep 30; adb shell "run-as $P sh -c 'cat shared_prefs/*.xml'" | grep -E "nextResult|fetchLog\""; done
 echo "===== SLEEPING APP TEST (restricted bucket)"
 adb shell am set-standby-bucket $P restricted
 adb shell am set-inactive $P true

@@ -36,6 +36,11 @@ data class Meta(
 object Engine {
     private const val TAG = "Engine"
     private val mutex = Mutex()
+    // Extra words mixed into each search so Pinterest returns fresh results, not the same top pins.
+    private val flavours = listOf(
+        "", "", "aesthetic", "dark", "minimal", "cinematic", "neon", "vintage", "moody", "colorful",
+        "night", "soft", "illustration", "3d render", "digital art", "photography", "amoled", "artistic"
+    )
     private val suffixes = listOf(
         "phone wallpaper 4k", "iphone wallpaper 4k", "4k mobile wallpaper", "phone wallpaper uhd", "8k phone wallpaper"
     )
@@ -139,14 +144,19 @@ object Engine {
         }
 
         // 2. Nothing ready: fetch one live (slower).
-        val idx = pickTheme(ctx, themes, sp.getInt("themeIndex", -1))
-        val tmp = File.createTempFile("live", ".img", ctx.cacheDir)
-        try {
-            val meta = fetch(ctx, themes[idx], tmp) ?: return false
-            return finish(ctx, tmp, meta, idx)
-        } finally {
-            tmp.delete()
+        var from = sp.getInt("themeIndex", -1)
+        repeat(minOf(4, themes.size)) {
+            val idx = pickTheme(ctx, themes, from)
+            from = idx
+            val tmp = File.createTempFile("live", ".img", ctx.cacheDir)
+            try {
+                val meta = fetch(ctx, themes[idx], tmp)
+                if (meta != null && finish(ctx, tmp, meta, idx)) return true
+            } finally {
+                tmp.delete()
+            }
         }
+        return false
     }
 
     private fun finish(ctx: Context, file: File, meta: Meta, themeIdx: Int): Boolean {
@@ -177,10 +187,10 @@ object Engine {
             val app = ctx.applicationContext
             val themes = Themes.load(app)
             var guard = 0
-            while (readPool(app).size < POOL_SIZE && guard++ < POOL_SIZE + 2) {
-                val pool = readPool(app)
-                val from = pool.lastOrNull()?.themeIdx ?: Prefs.sp(app).getInt("themeIndex", -1)
+            var from = readPool(app).lastOrNull()?.themeIdx ?: Prefs.sp(app).getInt("themeIndex", -1)
+            while (readPool(app).size < POOL_SIZE && guard++ < POOL_SIZE + 4) {
                 val idx = pickTheme(app, themes, from)
+                from = idx // success or not, the next try uses a different theme
                 val name = "p${System.currentTimeMillis()}.img"
                 val dest = File(poolDir(app), name)
                 val meta = try { fetch(app, themes[idx], dest) } catch (e: Exception) { null }
@@ -230,17 +240,18 @@ object Engine {
 
     private fun fetch(ctx: Context, theme: Theme, dest: File): Meta? {
         val sp = Prefs.sp(ctx)
-        val used = sp.getStringSet("used", emptySet()) ?: emptySet()
+        val used = usedRecently(ctx)
         val mood = Taste.mood(ctx).words
         val (minW, minH) = minSize(ctx)
         val raw = File.createTempFile("raw", ".download", ctx.cacheDir)
         val (screenW, _) = screenSize(ctx)
-        var found = 0; var bigEnough = 0; var phoneShaped = 0; var tried = 0; var sideways = 0; var failed = 0; var byText = 0; var byFace = 0; var disliked = 0
+        var found = 0; var bigEnough = 0; var phoneShaped = 0; var tried = 0; var sideways = 0; var failed = 0; var byText = 0; var byFace = 0; var disliked = 0; var seen = 0
         var err: String? = null
         try {
             for (attempt in 0 until 7) {
-                val q = listOf(theme.query, mood, suffixes.random()).filter { it.isNotBlank() }.joinToString(" ")
-                val all = Pinterest.search(q)
+                val flavour = if (attempt == 0) "" else flavours.random()
+                val q = listOf(theme.query, flavour, mood, suffixes.random()).filter { it.isNotBlank() }.joinToString(" ")
+                val all = Pinterest.search(q, pages = if (attempt < 2) 3 else 6)
                 if (Pinterest.lastError != null) err = Pinterest.lastError
                 found += all.size
                 val big = all.filter { it.width >= minW && it.height >= minH }
@@ -251,7 +262,7 @@ object Engine {
                     .filter { !Orientation.desktopText(it.text) }
                     .filter { Security.allowedImageUrl(it.url) }
                     .filter { !ContentFilter.blocked(it.text + " " + it.url) }
-                    .filter { it.url !in used }
+                    .filter { (it.url !in used).also { ok -> if (!ok) seen++ } }
                     // Taste only changes the order; it never empties the list.
                     .map { it to Taste.score(ctx, it.text) + Random.nextDouble(0.0, 1.5) }
                     .sortedByDescending { it.second }
@@ -283,17 +294,43 @@ object Engine {
             found == 0 -> "Pinterest returned no results for ${theme.name}"
             bigEnough == 0 -> "${theme.name}: $found pins found, none $q or bigger"
             phoneShaped == 0 -> "${theme.name}: $bigEnough $q pins, none phone-shaped"
-            else -> "${theme.name}: tried $tried · $failed failed · sideways: $sideways shape, $byText text, $byFace faces · $disliked look like ones you skipped"
+            else -> "${theme.name}: $seen seen before · tried $tried · $failed failed · sideways: $sideways shape, $byText text, $byFace faces · $disliked look like ones you skipped"
         })
         return null
     }
 
-    private fun markUsed(ctx: Context, url: String) {
+    /** Pictures already seen are skipped for [REUSE_DAYS] days, then may come back. */
+    private const val REUSE_DAYS = 45
+
+    private fun usedMap(ctx: Context): org.json.JSONObject {
         val sp = Prefs.sp(ctx)
-        val set = LinkedHashSet(sp.getStringSet("used", emptySet()) ?: emptySet())
-        set.add(url)
-        val trimmed = if (set.size > 1500) set.toList().takeLast(1000).toSet() else set
-        sp.edit().putStringSet("used", trimmed).apply()
+        sp.getString("usedAt", null)?.let { return org.json.JSONObject(it) }
+        // One-time move from the old list (no dates). Old entries free up within a week.
+        val m = org.json.JSONObject()
+        val old = LocalDate.now().toEpochDay() - (REUSE_DAYS - 7)
+        (sp.getStringSet("used", emptySet()) ?: emptySet()).forEach { m.put(it, old) }
+        sp.edit().putString("usedAt", m.toString()).remove("used").apply()
+        return m
+    }
+
+    private fun usedRecently(ctx: Context): Set<String> {
+        val m = usedMap(ctx)
+        val cutoff = LocalDate.now().toEpochDay() - REUSE_DAYS
+        val out = HashSet<String>()
+        for (k in m.keys()) if (m.optLong(k) > cutoff) out += k
+        return out
+    }
+
+    private fun markUsed(ctx: Context, url: String) {
+        val m = usedMap(ctx)
+        val today = LocalDate.now().toEpochDay()
+        m.put(url, today)
+        val cutoff = today - REUSE_DAYS
+        if (m.length() > 2500) {
+            val drop = m.keys().asSequence().filter { m.optLong(it) <= cutoff }.toList()
+            drop.forEach { m.remove(it) }
+        }
+        Prefs.sp(ctx).edit().putString("usedAt", m.toString()).apply()
     }
 
     fun screenSize(ctx: Context): Pair<Int, Int> {

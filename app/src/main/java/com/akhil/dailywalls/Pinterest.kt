@@ -16,9 +16,9 @@ object Pinterest {
     private const val UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    fun search(query: String): List<Pin> {
+    fun search(query: String, pages: Int = 3): List<Pin> {
         lastError = null
-        val fromApi = try { searchApi(query) } catch (e: Exception) { Log.w(TAG, "api failed", e); lastError = "Pinterest: ${e.message}"; emptyList() }
+        val fromApi = try { searchApi(query, pages) } catch (e: Exception) { Log.w(TAG, "api failed", e); lastError = "Pinterest: ${e.message}"; emptyList() }
         if (fromApi.isNotEmpty()) return fromApi
         return try { searchHtml(query) } catch (e: Exception) { Log.w(TAG, "html failed", e); lastError = "Pinterest: ${e.message}"; emptyList() }
     }
@@ -49,11 +49,11 @@ object Pinterest {
 
     @Volatile var lastError: String? = null
 
-    private fun searchApi(q: String): List<Pin> {
+    private fun searchApi(q: String, pages: Int): List<Pin> {
         val src = "/search/pins/?q=${enc(q)}&rs=typed"
         val out = LinkedHashMap<String, Pin>()
         var bookmark: String? = null
-        for (page in 0 until 3) {
+        for (page in 0 until pages) {
             val opts = JSONObject()
                 .put("query", q)
                 .put("scope", "pins")
