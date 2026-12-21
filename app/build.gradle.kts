@@ -17,6 +17,7 @@ android {
         targetSdk = 35
         versionCode = runNumber
         versionName = "1.0.$runNumber"
+        manifestPlaceholders["svcExported"] = "false"
     }
 
     signingConfigs {
@@ -31,6 +32,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Only the test build lets the emulator start the Next task the way the widget does.
+            manifestPlaceholders["svcExported"] = "true"
+        }
         release {
             ndk { abiFilters += listOf("arm64-v8a") }
             isMinifyEnabled = false

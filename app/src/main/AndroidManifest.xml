@@ -33,7 +33,7 @@
 
         <service
             android:name=".NextService"
-            android:exported="false"
+            android:exported="${svcExported}"
             android:foregroundServiceType="dataSync" />
 
         <receiver
