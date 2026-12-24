@@ -27,11 +27,30 @@ import java.util.concurrent.atomic.AtomicInteger
 class NextService : Service() {
     private val worker = Executors.newSingleThreadExecutor()
     private val queued = AtomicInteger(0)
+    private val main = Handler(Looper.getMainLooper())
+    private val jobs = AtomicInteger(0)
+    private var latestId = 0
+    private val watchdog = Runnable { Log.w(TAG, "taking too long, stopping"); quit() }
+
+    /** Ends the task for good. Always uses the newest start id: an older id would leave it running for hours. */
+    private fun quit() {
+        main.removeCallbacks(watchdog)
+        Prefs.setBusy(this, false)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(latestId)
+    }
+
+    /** Android 15+: the daily time allowance ran out. Not stopping here would crash the app. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "time allowance used up")
+        quit()
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: FILL
+        latestId = startId
         try {
             goForeground()
         } catch (t: Throwable) {
@@ -48,6 +67,9 @@ class NextService : Service() {
             Prefs.sp(this).edit().putLong("nextTapAt", System.currentTimeMillis()).putString("nextResult", "Tap received").apply()
             toast(this, "Changing wallpaper…")
         }
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog, MAX_RUN_MS)
+        jobs.incrementAndGet()
         worker.execute {
             try { run(action) } catch (t: Throwable) {
                 Log.e(TAG, "failed", t)
@@ -58,11 +80,15 @@ class NextService : Service() {
         }
         // Once everything queued is done, top up the pool and stop.
         worker.execute {
-            if (queued.get() == 0) {
-                try { runBlocking { Engine.refill(applicationContext) } } catch (t: Throwable) { Log.e(TAG, "refill", t) }
-                Prefs.setBusy(this, false)
-                WallWidget.refresh(this)
-                stopSelfResult(startId)
+            try {
+                if (queued.get() == 0) {
+                    runBlocking { Engine.refill(applicationContext) }
+                    WallWidget.refresh(this)
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "refill", t)
+            } finally {
+                main.post { if (jobs.decrementAndGet() == 0) quit() }
             }
         }
         return START_NOT_STICKY
@@ -105,6 +131,7 @@ class NextService : Service() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(watchdog)
         worker.shutdown()
         super.onDestroy()
     }
@@ -112,6 +139,7 @@ class NextService : Service() {
     companion object {
         private const val TAG = "NextService"
         private const val CHANNEL = "work"
+        private const val MAX_RUN_MS = 4 * 60_000L
         const val NEXT = "com.akhil.dailywalls.svc.NEXT"
         const val AUTO = "com.akhil.dailywalls.svc.AUTO"
         const val FILL = "com.akhil.dailywalls.svc.FILL"

@@ -128,7 +128,7 @@ object Pinterest {
         return out.values.toList()
     }
 
-    fun download(url: String, dest: File): Boolean = Security.safeDownload(
-        url, dest, mapOf("User-Agent" to UA, "Referer" to "https://www.pinterest.com/")
+    fun download(url: String, dest: File, minBytes: Long = 50_000): Boolean = Security.safeDownload(
+        url, dest, mapOf("User-Agent" to UA, "Referer" to "https://www.pinterest.com/"), minBytes
     )
 }

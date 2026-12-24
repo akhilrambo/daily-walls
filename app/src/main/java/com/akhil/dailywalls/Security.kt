@@ -32,7 +32,7 @@ object Security {
     }
 
     /** Downloads [url] into [dest] only if every network-level check passes. */
-    fun safeDownload(url: String, dest: File, headers: Map<String, String>): Boolean {
+    fun safeDownload(url: String, dest: File, headers: Map<String, String>, minBytes: Long = 50_000): Boolean {
         var current = url
         repeat(3) {
             if (!allowedImageUrl(current)) { Log.w(TAG, "blocked host: $current"); return false }
@@ -65,7 +65,7 @@ object Security {
                         }
                     }
                 }
-                return total > 50_000 && hasImageSignature(dest)
+                return total > minBytes && hasImageSignature(dest)
             } catch (e: Exception) {
                 Log.w(TAG, "download failed", e)
                 dest.delete()

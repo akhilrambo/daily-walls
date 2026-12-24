@@ -111,6 +111,7 @@ object Updater {
             )
             s.commit(pi.intentSender)
         }
+        apk.delete()
         return true
     }
 
@@ -120,7 +121,11 @@ object Updater {
         if (System.currentTimeMillis() - sp.getLong("updateChecked", 0) < 12 * 3600_000L) return
         try {
             val info = check(ctx) ?: return
-            if (canInstall(ctx)) downloadAndInstall(ctx, info)
+            // The update is about 48 MB: only over Wi-Fi, and only once per version.
+            val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+            if (!canInstall(ctx) || cm.isActiveNetworkMetered || sp.getInt("autoTriedBuild", 0) >= info.build) return
+            sp.edit().putInt("autoTriedBuild", info.build).apply()
+            downloadAndInstall(ctx, info)
         } catch (e: Exception) {
             Log.w(TAG, "background check failed", e)
         }

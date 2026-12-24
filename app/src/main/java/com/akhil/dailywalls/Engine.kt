@@ -111,7 +111,7 @@ object Engine {
     /** Sets a new home-screen wallpaper. Instant when one is ready in the pool. */
     suspend fun change(ctx: Context): Boolean = mutex.withLock {
         withContext(Dispatchers.IO) {
-            try { doChange(ctx.applicationContext) } catch (e: Exception) { Log.e(TAG, "change failed", e); false }
+            try { doChange(ctx.applicationContext) } catch (e: Throwable) { Log.e(TAG, "change failed", e); false }
         }
     }
 
@@ -145,17 +145,24 @@ object Engine {
 
         // 2. Nothing ready: fetch one live (slower).
         var from = sp.getInt("themeIndex", -1)
+        val giveUpAt = System.currentTimeMillis() + 90_000
         repeat(minOf(4, themes.size)) {
+            if (System.currentTimeMillis() > giveUpAt) return@repeat
             val idx = pickTheme(ctx, themes, from)
             from = idx
             val tmp = File.createTempFile("live", ".img", ctx.cacheDir)
             try {
                 val meta = fetch(ctx, themes[idx], tmp)
-                if (meta != null && finish(ctx, tmp, meta, idx)) return true
+                if (meta != null && finish(ctx, tmp, meta, idx)) {
+                    sp.edit().remove("refillFailAt").apply()
+                    return true
+                }
             } finally {
                 tmp.delete()
             }
         }
+        // Nothing found: let background top-ups rest too, instead of searching all over again.
+        sp.edit().putLong("refillFailAt", System.currentTimeMillis()).apply()
         return false
     }
 
@@ -196,7 +203,7 @@ object Engine {
                 from = idx // success or not, the next try uses a different theme
                 val name = "p${System.currentTimeMillis()}.img"
                 val dest = File(poolDir(app), name)
-                val meta = try { fetch(app, themes[idx], dest) } catch (e: Exception) { null }
+                val meta = try { fetch(app, themes[idx], dest) } catch (e: Throwable) { null }
                 if (meta == null) {
                     dest.delete()
                     if (++failsInRow >= 2) { Prefs.sp(app).edit().putLong("refillFailAt", System.currentTimeMillis()).apply(); break }
@@ -238,7 +245,7 @@ object Engine {
                     .apply()
                 WallWidget.refresh(app)
                 true
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 Log.e(TAG, "reapply failed", e); false
             } finally {
                 raw.delete(); clean.delete()
@@ -251,7 +258,7 @@ object Engine {
 
     /** Pinterest's small copy of the same picture (about 100 KB instead of several MB). */
     private fun previewUrl(url: String): String? =
-        if ("/originals/" in url) url.replace("/originals/", "/736x/") else null
+        if ("/originals/" in url) url.replace("/originals/", "/736x/").substringBeforeLast('.') + ".jpg" else null
 
     private fun fetch(ctx: Context, theme: Theme, dest: File): Meta? {
         heavy.lock()
@@ -270,12 +277,14 @@ object Engine {
         try {
             val preview = File.createTempFile("pv", ".img", ctx.cacheDir)
             var checks = 0
+            val giveUpAt = System.currentTimeMillis() + 75_000
             for (attempt in 0 until 5) {
-                if (checks >= 24) break
+                if (checks >= 24 || System.currentTimeMillis() > giveUpAt) break
                 val flavour = if (attempt == 0) "" else flavours.random()
                 val q = listOf(theme.query, flavour, mood, suffixes.random()).filter { it.isNotBlank() }.joinToString(" ")
                 val all = Pinterest.search(q, pages = if (attempt < 2) 3 else 6)
                 if (Pinterest.lastError != null) err = Pinterest.lastError
+                if (all.isEmpty() && Pinterest.lastError != null) break // offline or blocked: don't keep trying
                 found += all.size
                 val big = all.filter { it.width >= minW && it.height >= minH }
                 bigEnough += big.size
@@ -291,11 +300,11 @@ object Engine {
                     .sortedByDescending { it.second }
                     .map { it.first }
                 for (p in pins.take(8)) {
-                    if (checks++ >= 24) break
+                    if (checks++ >= 24 || System.currentTimeMillis() > giveUpAt) break
                     tried++
                     // 1. Judge the small copy (cheap on data, memory and battery).
                     val pv = previewUrl(p.url)
-                    val small = if (pv != null && Pinterest.download(pv, raw)) Security.sanitize(raw, preview, 736) else null
+                    val small = if (pv != null && Pinterest.download(pv, raw, minBytes = 8_000)) Security.sanitize(raw, preview, 736) else null
                     val judge = small ?: run {
                         if (!Pinterest.download(p.url, raw)) null else Security.sanitize(raw, dest, maxOf(screenW, minW))
                     }

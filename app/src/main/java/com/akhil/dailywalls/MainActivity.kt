@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
             Prefs.setBusy(this, true)
             val app = applicationContext
             Thread {
-                try { Daily.changeNowIfNewDay(app) } finally {
+                try { Daily.changeNowIfNewDay(app) } catch (_: Throwable) { } finally {
                     if (!Daily.isNewDay(app) || Engine.poolCount(app) > 0) Prefs.setBusy(app, false)
                     WallWidget.refresh(app)
                 }
@@ -701,7 +701,7 @@ private fun SettingsScreen(onBack: () -> Unit, open: (String) -> Unit) {
         // Widget
         Group("Widget") {
             var spin by remember { mutableStateOf(sp.getBoolean("spin", true)) }
-            Item("Spinning record", "Turn off to save a little battery") {
+            Item("Spinning record", "Spins for a short while after each change, then rests") {
                 Switch(checked = spin, onCheckedChange = {
                     spin = it; sp.edit().putBoolean("spin", it).apply(); WallWidget.refresh(ctx)
                 })

@@ -7,8 +7,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: old-build20, app: 21f7564, script: scripts/fgs_test.sh old 150000 }
+          - { name: new, app: HEAD, script: scripts/fgs_test.sh new 150000 }
+          - { name: new-general, app: HEAD, script: scripts/emu_test.sh }
+    name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git checkout ${{ matrix.app }} -- app
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
@@ -20,8 +30,8 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash scripts/emu_test.sh
+          script: bash ${{ matrix.script }}

@@ -139,7 +139,7 @@ object Daily {
         if (!isNewDay(ctx)) return
         val pending = receiver.goAsync()
         Thread {
-            try { changeNowIfNewDay(ctx.applicationContext) } catch (_: Exception) { } finally { pending.finish() }
+            try { changeNowIfNewDay(ctx.applicationContext) } catch (_: Throwable) { } finally { pending.finish() }
         }.start()
     }
 }

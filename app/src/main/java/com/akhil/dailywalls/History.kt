@@ -44,7 +44,7 @@ object History {
             val items = (listOf(item) + list(ctx))
             items.drop(MAX).forEach { full(ctx, it).delete(); thumb(ctx, it).delete() }
             save(ctx, items.take(MAX))
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
