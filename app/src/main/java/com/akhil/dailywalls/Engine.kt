@@ -111,7 +111,7 @@ object Engine {
     /** Sets a new home-screen wallpaper. Instant when one is ready in the pool. */
     suspend fun change(ctx: Context): Boolean = mutex.withLock {
         withContext(Dispatchers.IO) {
-            try { doChange(ctx.applicationContext) } catch (e: Throwable) { Log.e(TAG, "change failed", e); false }
+            try { doChange(ctx.applicationContext) } catch (e: Throwable) { Log.e(TAG, "change failed", e); report(ctx, "App error: ${e.javaClass.simpleName} ${e.message ?: ""}".take(140)); false }
         }
     }
 
@@ -203,7 +203,10 @@ object Engine {
                 from = idx // success or not, the next try uses a different theme
                 val name = "p${System.currentTimeMillis()}.img"
                 val dest = File(poolDir(app), name)
-                val meta = try { fetch(app, themes[idx], dest) } catch (e: Throwable) { null }
+                val meta = try { fetch(app, themes[idx], dest) } catch (e: Throwable) {
+                    Log.e(TAG, "refill failed", e)
+                    report(app, "App error: ${e.javaClass.simpleName} ${e.message ?: ""}".take(140)); null
+                }
                 if (meta == null) {
                     dest.delete()
                     if (++failsInRow >= 2) { Prefs.sp(app).edit().putLong("refillFailAt", System.currentTimeMillis()).apply(); break }
@@ -275,7 +278,7 @@ object Engine {
         var found = 0; var bigEnough = 0; var phoneShaped = 0; var tried = 0; var sideways = 0; var failed = 0; var byText = 0; var byFace = 0; var disliked = 0; var seen = 0
         var err: String? = null
         try {
-            val preview = File.createTempFile("pv", ".img", ctx.cacheDir)
+            val preview = File.createTempFile("small", ".img", ctx.cacheDir)
             var checks = 0
             val giveUpAt = System.currentTimeMillis() + 75_000
             for (attempt in 0 until 5) {
@@ -334,7 +337,7 @@ object Engine {
             }
         } finally {
             raw.delete()
-            ctx.cacheDir.listFiles()?.forEach { f -> if (f.name.startsWith("pv")) f.delete() }
+            ctx.cacheDir.listFiles()?.forEach { f -> if (f.name.startsWith("small")) f.delete() }
         }
         val q = if (minW >= 2160) "4K" else "Quad HD"
         report(ctx, when {
