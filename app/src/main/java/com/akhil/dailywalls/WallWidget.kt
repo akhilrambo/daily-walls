@@ -136,6 +136,20 @@ class WallWidget : AppWidgetProvider() {
         const val ACTION_SAVE = "com.akhil.dailywalls.SAVE"
         const val ACTION_FLIP = "com.akhil.dailywalls.FLIP"
 
+        /** Spin the record for [ms], then a quiet alarm (it never wakes the phone) stops it. */
+        fun spinFor(ctx: Context, ms: Long = 40_000) {
+            val until = System.currentTimeMillis() + ms
+            Prefs.sp(ctx).edit().putLong("spinUntil", until).apply()
+            try {
+                val am = ctx.getSystemService(android.app.AlarmManager::class.java)
+                val pi = PendingIntent.getBroadcast(
+                    ctx, 3, Intent(ctx, TickReceiver::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                am.set(android.app.AlarmManager.ELAPSED_REALTIME, android.os.SystemClock.elapsedRealtime() + ms + 1000, pi)
+            } catch (_: Throwable) { }
+        }
+
         fun refresh(ctx: Context) {
             try {
                 val mgr = AppWidgetManager.getInstance(ctx)
@@ -186,7 +200,7 @@ class WallWidget : AppWidgetProvider() {
 
             // Sleeve: front (pulses gold in the last hour) and back ("Up next").
             v.removeAllViews(R.id.coverFlip)
-            if (mins < 60) {
+            if (false) { // pulse removed to save battery; the ring still turns gold in the last hour
                 // Last hour only: gentle gold pulse between two images.
                 val front = RemoteViews(ctx.packageName, R.layout.widget_cover_front)
                 front.removeAllViews(R.id.frontFlip)
@@ -202,9 +216,18 @@ class WallWidget : AppWidgetProvider() {
             v.setOnClickPendingIntent(R.id.coverFlip, broadcast(ctx, ACTION_FLIP, 13))
 
             // Record: a flipbook of frames makes it spin (only while the home screen is showing).
+            // To save battery it spins only for a short while after a change, then rests.
             v.removeAllViews(R.id.recFlip)
-            val spin = sp.getBoolean("spin", true)
-            RecordArt.discFrames(src, if (spin) RecordArt.FRAMES else 1).forEach { v.addView(R.id.recFlip, frame(ctx, it)) }
+            val spin = sp.getBoolean("spin", true) && System.currentTimeMillis() < sp.getLong("spinUntil", 0)
+            if (spin) {
+                RecordArt.discFrames(src, RecordArt.FRAMES).forEach { v.addView(R.id.recFlip, frame(ctx, it)) }
+                v.setViewVisibility(R.id.recFlip, android.view.View.VISIBLE)
+                v.setViewVisibility(R.id.recStill, android.view.View.GONE)
+            } else {
+                v.setImageViewBitmap(R.id.recStill, RecordArt.discFrames(src, 1).first())
+                v.setViewVisibility(R.id.recFlip, android.view.View.GONE)
+                v.setViewVisibility(R.id.recStill, android.view.View.VISIBLE)
+            }
 
             // Glass: a touch darker on bright wallpapers.
             v.setInt(R.id.tint, "setImageAlpha", sp.getInt("glassTint", 40))

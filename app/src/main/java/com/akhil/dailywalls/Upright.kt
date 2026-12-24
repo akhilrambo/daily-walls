@@ -40,11 +40,14 @@ object Upright {
             // Text: only trust clear, real-looking words (at least 2 words, 8+ letters)
             // that read far better turned than upright.
             val up = readWords(b, 0)
+            // Clear upright words mean it's upright: skip the rest (saves battery).
+            if (up.second >= 2 && up.first >= 8) return false
             val turned = listOf(readWords(b, 90), readWords(b, 270)).maxBy { it.first }
             if (turned.second >= 2 && turned.first >= 8 && turned.first >= up.first * 3 + 4) {
                 lastReason = "text"; return true
             }
             if (System.currentTimeMillis() - started > 6000) return false
+            if (up.first > 0 || turned.first > 0) return false // has some text but no clear verdict: keep it
             // Faces: a clear face only when turned, none upright.
             if (countFaces(b, 0) == 0) {
                 val f = maxOf(countFaces(b, 90), countFaces(b, 270))

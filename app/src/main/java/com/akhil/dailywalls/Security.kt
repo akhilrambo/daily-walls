@@ -117,7 +117,13 @@ object Security {
             val decoded = BitmapFactory.decodeFile(raw.path, BitmapFactory.Options().apply { inSampleSize = sample })
                 ?: return null
             // Respect the photo's own rotation tag, so we judge it the way it's meant to be seen.
-            val bmp = applyExifRotation(raw, decoded)
+            val rotated = applyExifRotation(raw, decoded)
+            if (rotated !== decoded) decoded.recycle()
+            // Shrink to what's needed (keeps memory low; big pictures could crash the app).
+            val bmp = if (rotated.width > targetW * 5 / 4) {
+                val h = (rotated.height.toLong() * targetW / rotated.width).toInt()
+                Bitmap.createScaledBitmap(rotated, targetW, h, true).also { rotated.recycle() }
+            } else rotated
             clean.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
             return bmp
         } catch (e: Throwable) {

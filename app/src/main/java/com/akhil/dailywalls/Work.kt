@@ -37,7 +37,7 @@ class ChangeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             } else if (sp.getString("lastDate", null) != LocalDate.now().toString()) {
                 if (mode == "check" && Engine.poolCount(ctx) == 0 && !online(ctx)) return Result.success()
                 val ok = Engine.change(ctx)
-                if (!ok && mode == "auto" && runAttemptCount < 5) return Result.retry()
+                if (!ok && mode == "auto" && runAttemptCount < 3) return Result.retry()
             }
             if (mode == "check") Updater.backgroundCheck(ctx)
             if (Engine.poolCount(ctx) < 3) Scheduler.refill(ctx)
@@ -61,12 +61,13 @@ object Scheduler {
     fun ensure(ctx: Context) {
         // Safety net: every hour, change it if the day has turned and it hasn't happened yet.
         // No network needed when a ready wallpaper is waiting.
-        val hourly = PeriodicWorkRequestBuilder<ChangeWorker>(1, TimeUnit.HOURS)
+        val hourly = PeriodicWorkRequestBuilder<ChangeWorker>(3, TimeUnit.HOURS)
             .setInputData(workDataOf("mode" to "check"))
             .build()
         WorkManager.getInstance(ctx)
-            .enqueueUniquePeriodicWork("hourly2", ExistingPeriodicWorkPolicy.KEEP, hourly)
+            .enqueueUniquePeriodicWork("check3h", ExistingPeriodicWorkPolicy.KEEP, hourly)
         WorkManager.getInstance(ctx).cancelUniqueWork("hourly")
+        WorkManager.getInstance(ctx).cancelUniqueWork("hourly2")
         scheduleMidnight(ctx)
         scheduleTicks(ctx)
     }
@@ -79,8 +80,8 @@ object Scheduler {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         am.setInexactRepeating(
-            AlarmManager.ELAPSED_REALTIME, android.os.SystemClock.elapsedRealtime() + AlarmManager.INTERVAL_FIFTEEN_MINUTES,
-            AlarmManager.INTERVAL_FIFTEEN_MINUTES, pi
+            AlarmManager.ELAPSED_REALTIME, android.os.SystemClock.elapsedRealtime() + AlarmManager.INTERVAL_HALF_HOUR,
+            AlarmManager.INTERVAL_HALF_HOUR, pi
         )
     }
 
@@ -109,6 +110,7 @@ object Scheduler {
         val b = OneTimeWorkRequestBuilder<ChangeWorker>()
             .setInputData(workDataOf("mode" to mode))
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .setBackoffCriteria(androidx.work.BackoffPolicy.LINEAR, 20, TimeUnit.MINUTES)
         if (mode != "next") b.setConstraints(online)
         WorkManager.getInstance(ctx).enqueueUniqueWork(mode, ExistingWorkPolicy.KEEP, b.build())
     }
@@ -122,7 +124,12 @@ object Daily {
     fun changeNowIfNewDay(ctx: Context): Boolean {
         if (!isNewDay(ctx)) return true
         val ok = Engine.poolCount(ctx) > 0 && runBlocking { Engine.change(ctx) }
-        if (!ok && isNewDay(ctx)) Scheduler.runNow(ctx, "auto")
+        // Don't keep hammering when offline or Pinterest is failing: at most one retry job per hour.
+        val sp = Prefs.sp(ctx)
+        if (!ok && isNewDay(ctx) && System.currentTimeMillis() - sp.getLong("autoTriedAt", 0) > 60 * 60_000L) {
+            sp.edit().putLong("autoTriedAt", System.currentTimeMillis()).apply()
+            Scheduler.runNow(ctx, "auto")
+        }
         Scheduler.refill(ctx)
         return ok
     }

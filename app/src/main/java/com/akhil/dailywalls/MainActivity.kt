@@ -738,7 +738,11 @@ private fun SettingsScreen(onBack: () -> Unit, open: (String) -> Unit) {
             val ago = if (at == 0L) "" else " · " + android.text.format.DateUtils.getRelativeTimeSpanString(at).toString()
             Item("Last search", (log ?: "No searches yet") + ago)
             Divider()
-            Item("Search again now", "Fills up the ready wallpapers", onClick = { Scheduler.refill(ctx); toast(ctx, "Searching Pinterest…") }) { Arrow() }
+            Item("Search again now", "Fills up the ready wallpapers", onClick = {
+                Prefs.sp(ctx).edit().remove("refillFailAt").apply()
+                if (!NextService.start(ctx, NextService.FILL)) Scheduler.refill(ctx)
+                toast(ctx, "Searching Pinterest…")
+            }) { Arrow() }
             Divider()
             val tapAt = remember(t) { sp.getLong("nextTapAt", 0) }
             val tapRes = remember(t) { sp.getString("nextResult", null) }
@@ -749,6 +753,9 @@ private fun SettingsScreen(onBack: () -> Unit, open: (String) -> Unit) {
                 else (tapRes ?: "") + " · " + android.text.format.DateUtils.getRelativeTimeSpanString(tapAt)) +
                     (if (drawErr != null) "\nWidget draw problem: $drawErr" else "")
             )
+            Divider()
+            val crashes = remember(t) { Crashes.summary(ctx) }
+            Item("Crashes", crashes)
         }
 
         // App

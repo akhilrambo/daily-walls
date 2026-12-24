@@ -31,8 +31,17 @@ class NextService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        goForeground()
         val action = intent?.action ?: FILL
+        try {
+            goForeground()
+        } catch (t: Throwable) {
+            // Android said no (e.g. started from the background). Don't crash: hand it to a background job.
+            Log.w(TAG, "foreground refused", t)
+            Crashes.note(this, "Next task refused by Android: ${t.javaClass.simpleName}")
+            if (action == NEXT) Scheduler.runNow(applicationContext, "next")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (action == NEXT && queued.get() >= 2) return START_NOT_STICKY // ignore extra rapid taps
         if (action == NEXT) {
             queued.incrementAndGet()

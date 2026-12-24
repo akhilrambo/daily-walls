@@ -30,6 +30,14 @@ adb shell am set-inactive $P true
 adb shell am start-foreground-service -n $P/.NextService -a $P.svc.NEXT
 sleep 40
 prefs "after next while app restricted"
+echo "===== EXIT INFO (crashes)"
+adb shell dumpsys activity exit-info $P | grep -E "reason=|description=" | head -20
+echo "===== IDLE CPU (60s after last action)"
+sleep 60
+adb shell top -b -n 1 | grep -i dailywalls || echo "app not using CPU"
+adb shell dumpsys batterystats --charged $P | grep -iE "Wake lock|Cpu:|Mobile network|Wifi network|Foreground service|Background for" | head -20
+echo "===== CACHE FILES"
+adb shell "run-as $P sh -c 'ls -la cache files files/pool'" | head -30
 echo "===== WORKMANAGER"
 adb shell dumpsys jobscheduler | grep -A3 "$P" | head -40
 echo "===== LOGCAT"

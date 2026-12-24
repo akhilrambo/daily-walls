@@ -176,6 +176,7 @@ object Engine {
             .putBoolean("coverFlipped", false)
             .apply()
         History.add(ctx, currentFile(ctx), meta.theme, meta.url)
+        WallWidget.spinFor(ctx)
         WallWidget.refresh(ctx)
         return true
     }
@@ -187,6 +188,8 @@ object Engine {
             val app = ctx.applicationContext
             val themes = Themes.load(app)
             var guard = 0
+            var failsInRow = 0
+            if (System.currentTimeMillis() - Prefs.sp(app).getLong("refillFailAt", 0) < 30 * 60_000L) return@withContext
             var from = readPool(app).lastOrNull()?.themeIdx ?: Prefs.sp(app).getInt("themeIndex", -1)
             while (readPool(app).size < POOL_SIZE && guard++ < POOL_SIZE + 4) {
                 val idx = pickTheme(app, themes, from)
@@ -194,7 +197,12 @@ object Engine {
                 val name = "p${System.currentTimeMillis()}.img"
                 val dest = File(poolDir(app), name)
                 val meta = try { fetch(app, themes[idx], dest) } catch (e: Exception) { null }
-                if (meta == null) { dest.delete(); continue }
+                if (meta == null) {
+                    dest.delete()
+                    if (++failsInRow >= 2) { Prefs.sp(app).edit().putLong("refillFailAt", System.currentTimeMillis()).apply(); break }
+                    continue
+                }
+                failsInRow = 0
                 writePool(app, readPool(app) + PoolItem(name, idx, meta))
                 WallWidget.refresh(app)
             }
@@ -238,7 +246,19 @@ object Engine {
         }
     }
 
+    /** Only one search/download runs at a time, so big pictures never pile up in memory. */
+    private val heavy = java.util.concurrent.locks.ReentrantLock()
+
+    /** Pinterest's small copy of the same picture (about 100 KB instead of several MB). */
+    private fun previewUrl(url: String): String? =
+        if ("/originals/" in url) url.replace("/originals/", "/736x/") else null
+
     private fun fetch(ctx: Context, theme: Theme, dest: File): Meta? {
+        heavy.lock()
+        try { return fetchLocked(ctx, theme, dest) } finally { heavy.unlock() }
+    }
+
+    private fun fetchLocked(ctx: Context, theme: Theme, dest: File): Meta? {
         val sp = Prefs.sp(ctx)
         val used = usedRecently(ctx)
         val mood = Taste.mood(ctx).words
@@ -248,7 +268,10 @@ object Engine {
         var found = 0; var bigEnough = 0; var phoneShaped = 0; var tried = 0; var sideways = 0; var failed = 0; var byText = 0; var byFace = 0; var disliked = 0; var seen = 0
         var err: String? = null
         try {
-            for (attempt in 0 until 7) {
+            val preview = File.createTempFile("pv", ".img", ctx.cacheDir)
+            var checks = 0
+            for (attempt in 0 until 5) {
+                if (checks >= 24) break
                 val flavour = if (attempt == 0) "" else flavours.random()
                 val q = listOf(theme.query, flavour, mood, suffixes.random()).filter { it.isNotBlank() }.joinToString(" ")
                 val all = Pinterest.search(q, pages = if (attempt < 2) 3 else 6)
@@ -267,26 +290,42 @@ object Engine {
                     .map { it to Taste.score(ctx, it.text) + Random.nextDouble(0.0, 1.5) }
                     .sortedByDescending { it.second }
                     .map { it.first }
-                for (p in pins.take(10)) {
+                for (p in pins.take(8)) {
+                    if (checks++ >= 24) break
                     tried++
-                    if (!Pinterest.download(p.url, raw)) { failed++; continue }
-                    val bmp = Security.sanitize(raw, dest, maxOf(screenW, minW)) ?: run { failed++; null } ?: continue
-                    val shapeBad = !Orientation.phoneShaped(bmp.width, bmp.height) || Orientation.looksSideways(bmp)
-                    if (shapeBad || Upright.sideways(bmp)) {
+                    // 1. Judge the small copy (cheap on data, memory and battery).
+                    val pv = previewUrl(p.url)
+                    val small = if (pv != null && Pinterest.download(pv, raw)) Security.sanitize(raw, preview, 736) else null
+                    val judge = small ?: run {
+                        if (!Pinterest.download(p.url, raw)) null else Security.sanitize(raw, dest, maxOf(screenW, minW))
+                    }
+                    if (judge == null) { failed++; continue }
+                    val shapeBad = !Orientation.phoneShaped(judge.width, judge.height) || Orientation.looksSideways(judge)
+                    if (shapeBad || Upright.sideways(judge)) {
                         if (shapeBad) sideways++ else if (Upright.lastReason == "faces") byFace++ else byText++
-                        markUsed(ctx, p.url)
-                        Log.i(TAG, "rejected sideways ${Upright.lastReason}: ${p.url}")
+                        markUsed(ctx, p.url); judge.recycle()
                         continue
                     }
-                    val sig = Taste.signature(bmp)
+                    val sig = Taste.signature(judge)
                     markUsed(ctx, p.url)
-                    if (Taste.looksDisliked(ctx, sig)) { disliked++; continue }
+                    if (Taste.looksDisliked(ctx, sig)) { disliked++; judge.recycle(); continue }
+                    // 2. Passed: now fetch the full-size picture (unless we already have it).
+                    if (small != null) {
+                        small.recycle()
+                        if (!Pinterest.download(p.url, raw)) { failed++; continue }
+                        val full = Security.sanitize(raw, dest, maxOf(screenW, minW)) ?: run { failed++; null } ?: continue
+                        val ok = Orientation.phoneShaped(full.width, full.height)
+                        full.recycle()
+                        if (!ok) { sideways++; continue }
+                    } else judge.recycle()
+                    preview.delete()
                     report(ctx, "OK · ${theme.name}: ${p.width}×${p.height}")
                     return Meta(theme.name, p.url, p.width, p.height, p.text, sig)
                 }
             }
         } finally {
             raw.delete()
+            File(ctx.cacheDir).listFiles { f -> f.name.startsWith("pv") }?.forEach { it.delete() }
         }
         val q = if (minW >= 2160) "4K" else "Quad HD"
         report(ctx, when {
