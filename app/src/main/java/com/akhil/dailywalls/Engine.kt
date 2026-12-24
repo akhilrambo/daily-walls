@@ -334,7 +334,7 @@ object Engine {
             }
         } finally {
             raw.delete()
-            File(ctx.cacheDir).listFiles { f -> f.name.startsWith("pv") }?.forEach { it.delete() }
+            ctx.cacheDir.listFiles()?.forEach { f -> if (f.name.startsWith("pv")) f.delete() }
         }
         val q = if (minW >= 2160) "4K" else "Quad HD"
         report(ctx, when {

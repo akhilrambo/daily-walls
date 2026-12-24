@@ -12,7 +12,7 @@ adb shell am start -n $P/.MainActivity >/dev/null; sleep 5; adb shell input keye
 state "after first fill"
 for i in 1 2 3 4 5 6; do nxt; done
 for i in 1 2 3 4 5 6 7 8 9; do sleep 30; state "rapid taps +$((i*30))s"; done
-for i in 1 2 3 4 5 6; do nxt; sleep 25; state "later tap $i"; done
+for i in 1 2 3 4 5 6; do nxt; sleep 25; state "later tap $i"; adb shell "run-as $P sh -c 'cat shared_prefs/daily_walls.xml'" | grep -oE 'name="(nextResult|curTheme)">[^<]*' | tr "\n" " " | sed "s/^/$T /"; echo; done
 adb shell "run-as $P sh -c 'cat shared_prefs/daily_walls.xml'" | grep -oE 'name="(nextResult|fetchLog|lastCrash)">[^<]*' | sed "s/^/$T /"
 adb shell dumpsys activity exit-info $P | grep -E "reason=|description=" | sed "s/^/$T /" | head -20
 adb logcat -d | grep -A6 "FATAL EXCEPTION" | sed "s/^/$T /" | head -40

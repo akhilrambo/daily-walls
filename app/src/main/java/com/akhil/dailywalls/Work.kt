@@ -33,7 +33,9 @@ class ChangeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 return Result.success()
             }
             if (mode == "next") {
-                Engine.change(ctx)
+                val ok = Engine.change(ctx)
+                sp.edit().putString("nextResult", if (ok) "Changed to ${sp.getString("curTheme", "")} (background)"
+                    else sp.getString("fetchLog", null) ?: "Couldn't get a new wallpaper").apply()
             } else if (sp.getString("lastDate", null) != LocalDate.now().toString()) {
                 if (mode == "check" && Engine.poolCount(ctx) == 0 && !online(ctx)) return Result.success()
                 val ok = Engine.change(ctx)

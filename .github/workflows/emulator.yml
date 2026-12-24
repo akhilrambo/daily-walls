@@ -11,7 +11,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: old-build20, app: 21f7564, script: scripts/fgs_test.sh old 150000 }
           - { name: new, app: HEAD, script: scripts/fgs_test.sh new 150000 }
           - { name: new-general, app: HEAD, script: scripts/emu_test.sh }
     name: ${{ matrix.name }}
